@@ -1,0 +1,401 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Shared Security Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.firebase.sign_in_provider == 'phone'
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'eslam.madany91@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Entity Validation Blueprints ---
+    function isValidUserAccount(data, expectedUid) {
+      return data.keys().hasAll([
+          'uid', 'name', 'email', 'phone', 'role', 'authProvider',
+          'homeAddress', 'workAddress', 'walletBalance', 'preferredPayment',
+          'vehicleModel', 'vehiclePlate', 'captainOnline', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'name', 'email', 'phone', 'role', 'authProvider',
+          'homeAddress', 'workAddress', 'walletBalance', 'preferredPayment',
+          'vehicleModel', 'vehiclePlate', 'captainOnline',
+          'riderRatingAverage', 'riderRatingCount', 'riderRatingSum',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.email is string && data.email.size() <= 160
+        && data.phone is string && data.phone.size() <= 32
+        && data.role is string && data.role in ['rider', 'captain']
+        && data.authProvider is string && data.authProvider in ['google', 'email', 'phone']
+        && data.homeAddress is string && data.homeAddress.size() <= 160
+        && data.workAddress is string && data.workAddress.size() <= 160
+        && data.walletBalance is number && data.walletBalance >= 0 && data.walletBalance <= 1000000
+        && data.preferredPayment is string && data.preferredPayment in ['card', 'wallet', 'cash']
+        && data.vehicleModel is string && data.vehicleModel.size() <= 80
+        && data.vehiclePlate is string && data.vehiclePlate.size() <= 32
+        && data.captainOnline is bool
+        && (!('riderRatingAverage' in data) || (data.riderRatingAverage is number && data.riderRatingAverage >= 0 && data.riderRatingAverage <= 5))
+        && (!('riderRatingCount' in data) || (data.riderRatingCount is number && data.riderRatingCount >= 0 && data.riderRatingCount <= 1000000))
+        && (!('riderRatingSum' in data) || (data.riderRatingSum is number && data.riderRatingSum >= 0 && data.riderRatingSum <= 5000000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCaptainPublic(data, expectedUid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'vehicleModel', 'vehiclePlate',
+          'rating', 'completedTrips', 'status', 'online', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'vehicleModel', 'vehiclePlate',
+          'rating', 'completedTrips', 'status', 'online', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == expectedUid
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 80
+        && data.vehicleModel is string && data.vehicleModel.size() >= 2 && data.vehicleModel.size() <= 80
+        && data.vehiclePlate is string && data.vehiclePlate.size() >= 3 && data.vehiclePlate.size() <= 32
+        && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && data.completedTrips is number && data.completedTrips >= 0 && data.completedTrips <= 1000000
+        && data.status is string && data.status in ['active', 'suspended']
+        && data.online is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupportChatThread(data, expectedChatId, expectedCustomerUid) {
+      return data.keys().hasAll([
+          'id', 'customerUid', 'customerName', 'customerRole', 'customerPhone',
+          'topic', 'status', 'lastMessageText', 'lastMessageSender',
+          'unreadByAdmin', 'unreadByCustomer', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'customerUid', 'customerName', 'customerRole', 'customerPhone',
+          'topic', 'status', 'lastMessageText', 'lastMessageSender',
+          'unreadByAdmin', 'unreadByCustomer', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == expectedChatId
+        && isValidId(data.customerUid)
+        && data.customerUid == expectedCustomerUid
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 80
+        && data.customerRole is string && data.customerRole in ['rider', 'captain']
+        && data.customerPhone is string && data.customerPhone.size() <= 32
+        && data.topic is string && data.topic.size() >= 2 && data.topic.size() <= 80
+        && data.status is string && data.status in ['open', 'resolved']
+        && data.lastMessageText is string && data.lastMessageText.size() <= 160
+        && data.lastMessageSender is string && data.lastMessageSender in ['customer', 'agent']
+        && data.unreadByAdmin is number && data.unreadByAdmin >= 0 && data.unreadByAdmin <= 1000
+        && data.unreadByCustomer is number && data.unreadByCustomer >= 0 && data.unreadByCustomer <= 1000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSupportChatMessage(data, expectedMessageId, expectedThreadId) {
+      return data.keys().hasAll([
+          'id', 'threadId', 'customerUid', 'senderUid', 'senderRole', 'senderName', 'text', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'threadId', 'customerUid', 'senderUid', 'senderRole', 'senderName', 'text', 'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == expectedMessageId
+        && isValidId(data.threadId)
+        && data.threadId == expectedThreadId
+        && isValidId(data.customerUid)
+        && isValidId(data.senderUid)
+        && data.senderUid == request.auth.uid
+        && data.senderRole is string && data.senderRole in ['customer', 'agent']
+        && data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 80
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1000
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDepartmentEmployee(data, expectedEmployeeId, expectedCreatorUid) {
+      return data.keys().hasAll([
+          'id', 'departmentId', 'departmentCode', 'fullName', 'jobTitle',
+          'email', 'phone', 'role', 'status', 'addedBy', 'addedByUid',
+          'notes', 'joinedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'departmentId', 'departmentCode', 'fullName', 'jobTitle',
+          'email', 'phone', 'role', 'status', 'addedBy', 'addedByUid',
+          'notes', 'joinedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == expectedEmployeeId
+        && isValidId(data.departmentId)
+        && data.departmentCode is string && data.departmentCode.size() >= 2 && data.departmentCode.size() <= 20
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80
+        && data.jobTitle is string && data.jobTitle.size() >= 2 && data.jobTitle.size() <= 80
+        && data.email is string && data.email.size() <= 160
+        && data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 32
+        && data.role is string && data.role in ['supervisor', 'operator', 'support', 'auditor']
+        && data.status is string && data.status in ['active', 'suspended']
+        && data.addedBy is string && data.addedBy.size() >= 2 && data.addedBy.size() <= 80
+        && isValidId(data.addedByUid)
+        && data.addedByUid == expectedCreatorUid
+        && data.notes is string && data.notes.size() <= 240
+        && data.joinedAt is string && data.joinedAt.size() <= 32
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: /admins/{adminId} ---
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && (isOwner(adminId) || isBootstrapAdmin());
+      allow list: if isBootstrapAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // --- Collection: /users/{userId} (Private PII Isolated) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isBootstrapAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAccount(incoming(), request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().walletBalance == 350
+        && 'riderRatingAverage' in incoming()
+        && 'riderRatingCount' in incoming()
+        && 'riderRatingSum' in incoming()
+        && incoming().riderRatingAverage == 5.0
+        && incoming().riderRatingCount == 0
+        && incoming().riderRatingSum == 0;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserAccount(incoming(), existing().uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().authProvider == existing().authProvider
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().walletBalance <= existing().walletBalance + 250
+            && incoming().walletBalance <= 5000
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'phone', 'homeAddress', 'workAddress',
+              'walletBalance', 'preferredPayment',
+              'vehicleModel', 'vehiclePlate', 'captainOnline', 'updatedAt'
+            ])
+          ) || isAdmin()
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // --- Collection: /captains_public/{captainId} (Non-PII Public Fleet) ---
+    match /captains_public/{captainId} {
+      allow get: if isSignedIn() && isValidId(captainId);
+      allow list: if isSignedIn() && (
+        resource.data.status == 'active' ||
+        resource.data.uid == request.auth.uid ||
+        isBootstrapAdmin()
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(captainId)
+        && isOwner(captainId)
+        && isValidCaptainPublic(incoming(), request.auth.uid)
+        && incoming().status == 'active'
+        && incoming().rating == 5.0
+        && incoming().completedTrips == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'captain';
+
+      allow update: if isVerifiedUser()
+        && isValidId(captainId)
+        && isValidCaptainPublic(incoming(), existing().uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isOwner(captainId)
+            && existing().status == 'active'
+            && incoming().status == existing().status
+            && incoming().rating == existing().rating
+            && incoming().completedTrips == existing().completedTrips
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'vehicleModel', 'vehiclePlate', 'online', 'updatedAt'
+            ])
+          ) || isAdmin()
+        );
+
+      allow delete: if isAdmin() && isValidId(captainId);
+    }
+
+    // --- Collection: /support_chats/{chatId} (Live Customer Support Threads) ---
+    match /support_chats/{chatId} {
+      allow get: if isSignedIn()
+        && isValidId(chatId)
+        && (existing().customerUid == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn() && (
+        resource.data.customerUid == request.auth.uid ||
+        isBootstrapAdmin()
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(chatId)
+        && isValidSupportChatThread(incoming(), chatId, request.auth.uid)
+        && incoming().status == 'open'
+        && incoming().lastMessageSender == 'customer'
+        && incoming().unreadByCustomer == 0
+        && incoming().unreadByAdmin <= 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(chatId)
+        && isValidSupportChatThread(incoming(), existing().id, existing().customerUid)
+        && incoming().id == existing().id
+        && incoming().customerUid == existing().customerUid
+        && incoming().customerRole == existing().customerRole
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            // Customer action: send update or clear own unread counter while thread is open
+            existing().customerUid == request.auth.uid
+            && existing().status == 'open'
+            && incoming().status == 'open'
+            && incoming().lastMessageSender == 'customer'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'topic', 'lastMessageText', 'lastMessageSender',
+              'unreadByAdmin', 'unreadByCustomer', 'updatedAt'
+            ])
+          ) || (
+            // Customer action: mark unread messages as read without altering status/preview
+            existing().customerUid == request.auth.uid
+            && incoming().status == existing().status
+            && incoming().unreadByCustomer == 0
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'unreadByCustomer', 'updatedAt'
+            ])
+          ) || isAdmin()
+        );
+
+      allow delete: if isAdmin() && isValidId(chatId);
+    }
+
+    // --- Subcollection: /support_chats/{chatId}/messages/{messageId} ---
+    match /support_chats/{chatId}/messages/{messageId} {
+      allow get: if isSignedIn()
+        && isValidId(chatId)
+        && isValidId(messageId)
+        && (
+          get(/databases/$(database)/documents/support_chats/$(chatId)).data.customerUid == request.auth.uid ||
+          isAdmin()
+        );
+
+      allow list: if isSignedIn()
+        && isValidId(chatId)
+        && (
+          resource.data.customerUid == request.auth.uid ||
+          isBootstrapAdmin()
+        );
+
+      allow create: if isVerifiedUser()
+        && isValidId(chatId)
+        && isValidId(messageId)
+        && isValidSupportChatMessage(incoming(), messageId, chatId)
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/support_chats/$(chatId))
+        && incoming().customerUid == getAfter(/databases/$(database)/documents/support_chats/$(chatId)).data.customerUid
+        && (
+          (
+            incoming().senderRole == 'customer'
+            && getAfter(/databases/$(database)/documents/support_chats/$(chatId)).data.customerUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/support_chats/$(chatId)).data.status == 'open'
+          ) || (
+            incoming().senderRole == 'agent'
+            && isAdmin()
+          )
+        );
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(chatId) && isValidId(messageId);
+    }
+
+    // --- Collection: /department_employees/{employeeId} (System Admin Full Staff Authority) ---
+    match /department_employees/{employeeId} {
+      allow get: if isSignedIn() && isValidId(employeeId) && isAdmin();
+
+      allow list: if isBootstrapAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(employeeId)
+        && isValidDepartmentEmployee(incoming(), employeeId, request.auth.uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow update: if isVerifiedUser()
+        && isValidId(employeeId)
+        && isValidDepartmentEmployee(incoming(), existing().id, existing().addedByUid)
+        && incoming().id == existing().id
+        && incoming().addedByUid == existing().addedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'departmentId', 'departmentCode', 'fullName', 'jobTitle',
+          'email', 'phone', 'role', 'status', 'notes', 'updatedAt'
+        ])
+        && isAdmin();
+
+      allow delete: if isVerifiedUser() && isValidId(employeeId) && isAdmin();
+    }
+  }
+}

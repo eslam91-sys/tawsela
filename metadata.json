@@ -1,0 +1,6 @@
+{
+  "name": "Tawseela Studio — مولد تطبيق توصيلة",
+  "description": "مولد واجهات وتصاميم ونموذج تفاعلي لتطبيق توصيلة (Tawseela) مع تصدير PNG.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

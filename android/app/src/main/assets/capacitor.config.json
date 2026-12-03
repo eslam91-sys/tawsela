@@ -1,0 +1,13 @@
+{
+	"appId": "eg.tawseela.app",
+	"appName": "Tawseela",
+	"webDir": "dist",
+	"bundledWebRuntime": false,
+	"server": {
+		"androidScheme": "https"
+	},
+	"android": {
+		"backgroundColor": "#072F34",
+		"allowMixedContent": false
+	}
+}

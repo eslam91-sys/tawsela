@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">توصيلة</string>
+    <string name="title_activity_main">توصيلة — Tawseela</string>
+    <string name="package_name">eg.tawseela.app</string>
+    <string name="custom_url_scheme">eg.tawseela.app</string>
+</resources>

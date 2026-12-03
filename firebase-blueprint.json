@@ -1,0 +1,499 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account profile containing PII, chosen role (rider or captain), auth provider metadata, and wallet/saved address settings.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Full display name of the rider or captain."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "User email address (optional for phone-only accounts)."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "User mobile phone number."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["rider", "captain"],
+          "description": "User role selected at registration: rider or captain."
+        },
+        "authProvider": {
+          "type": "string",
+          "enum": ["google", "email", "phone"],
+          "description": "Authentication provider used to register."
+        },
+        "homeAddress": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Saved home pickup/destination address."
+        },
+        "workAddress": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Saved work pickup/destination address."
+        },
+        "walletBalance": {
+          "type": "number",
+          "description": "Tawseela in-app wallet balance in EGP."
+        },
+        "preferredPayment": {
+          "type": "string",
+          "enum": ["card", "wallet", "cash"],
+          "description": "Default payment method."
+        },
+        "vehicleModel": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Captain vehicle make and model."
+        },
+        "vehiclePlate": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Captain license plate string."
+        },
+        "captainOnline": {
+          "type": "boolean",
+          "description": "Whether a captain is currently available for trips."
+        },
+        "riderRatingAverage": {
+          "type": "number",
+          "description": "Computed average rating of the rider based on completed trips (0 to 5, default 5.0)."
+        },
+        "riderRatingCount": {
+          "type": "number",
+          "description": "Total number of rated completed trips for this rider (0 to 1000000)."
+        },
+        "riderRatingSum": {
+          "type": "number",
+          "description": "Cumulative sum of ratings received by this rider across completed trips (0 to 5000000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of account creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "name",
+        "email",
+        "phone",
+        "role",
+        "authProvider",
+        "homeAddress",
+        "workAddress",
+        "walletBalance",
+        "preferredPayment",
+        "vehicleModel",
+        "vehiclePlate",
+        "captainOnline",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CaptainPublicProfile": {
+      "title": "CaptainPublicProfile",
+      "description": "Public non-PII captain directory entry used to display active captains and vehicle details on the map and fleet views.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Captain Firebase Auth UID."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Public captain display name."
+        },
+        "vehicleModel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Captain vehicle model."
+        },
+        "vehiclePlate": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "description": "Captain license plate."
+        },
+        "rating": {
+          "type": "number",
+          "description": "Captain rating between 1 and 5."
+        },
+        "completedTrips": {
+          "type": "number",
+          "description": "Number of completed trips."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "suspended"],
+          "description": "Fleet status."
+        },
+        "online": {
+          "type": "boolean",
+          "description": "Whether the captain is online."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of update."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "vehicleModel",
+        "vehiclePlate",
+        "rating",
+        "completedTrips",
+        "status",
+        "online",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Server-managed administrator grant document.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        }
+      },
+      "required": ["uid", "email"]
+    },
+    "SupportChatThread": {
+      "title": "SupportChatThread",
+      "description": "Live customer support conversation thread between a rider/captain and Tawseela support agents.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Thread document ID."
+        },
+        "customerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the customer who owns this thread."
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Customer display name."
+        },
+        "customerRole": {
+          "type": "string",
+          "enum": ["rider", "captain"],
+          "description": "Customer account role."
+        },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "Customer contact phone number."
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Selected support topic."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["open", "resolved"],
+          "description": "Current support thread status."
+        },
+        "lastMessageText": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Truncated preview of the latest message."
+        },
+        "lastMessageSender": {
+          "type": "string",
+          "enum": ["customer", "agent"],
+          "description": "Role of the latest message sender."
+        },
+        "unreadByAdmin": {
+          "type": "number",
+          "description": "Unread message count for support agents (0 to 1000)."
+        },
+        "unreadByCustomer": {
+          "type": "number",
+          "description": "Unread message count for customer (0 to 1000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of thread creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest thread activity."
+        }
+      },
+      "required": [
+        "id",
+        "customerUid",
+        "customerName",
+        "customerRole",
+        "customerPhone",
+        "topic",
+        "status",
+        "lastMessageText",
+        "lastMessageSender",
+        "unreadByAdmin",
+        "unreadByCustomer",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SupportChatMessage": {
+      "title": "SupportChatMessage",
+      "description": "Individual message inside a live customer support thread.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Message document ID."
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Parent support thread ID."
+        },
+        "customerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the thread customer owner (denormalized for secure list queries)."
+        },
+        "senderUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the sender."
+        },
+        "senderRole": {
+          "type": "string",
+          "enum": ["customer", "agent"],
+          "description": "Role of the message sender."
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Display name of the sender."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000,
+          "description": "Message body text."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of message creation."
+        }
+      },
+      "required": [
+        "id",
+        "threadId",
+        "customerUid",
+        "senderUid",
+        "senderRole",
+        "senderName",
+        "text",
+        "createdAt"
+      ]
+    },
+    "DepartmentEmployee": {
+      "title": "DepartmentEmployee",
+      "description": "Internal administrative department employee managed exclusively by verified System Administrators.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Employee document ID."
+        },
+        "departmentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Assigned administrative department ID."
+        },
+        "departmentCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20,
+          "description": "Assigned administrative department code."
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Employee full display name."
+        },
+        "jobTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Employee job title inside the department."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Employee corporate email address."
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "description": "Employee phone number."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["supervisor", "operator", "support", "auditor"],
+          "description": "Operational role inside the department."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "suspended"],
+          "description": "Current employment/access status."
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Display name of the System Administrator who added the employee."
+        },
+        "addedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the System Administrator who created the record."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Optional operational notes."
+        },
+        "joinedAt": {
+          "type": "string",
+          "maxLength": 32,
+          "description": "ISO date when the employee joined the department."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of record creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "id",
+        "departmentId",
+        "departmentCode",
+        "fullName",
+        "jobTitle",
+        "email",
+        "phone",
+        "role",
+        "status",
+        "addedBy",
+        "addedByUid",
+        "notes",
+        "joinedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private user account documents (PII isolated to owner or admin)."
+    },
+    "/captains_public/{captainId}": {
+      "schema": { "$ref": "#/entities/CaptainPublicProfile" },
+      "description": "Public non-PII captain profiles for fleet display."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted administrator lookup collection (read-only for owner/admin; client writes denied)."
+    },
+    "/support_chats/{chatId}": {
+      "schema": { "$ref": "#/entities/SupportChatThread" },
+      "description": "Live customer support threads (isolated to thread customer owner or verified admin)."
+    },
+    "/support_chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/SupportChatMessage" },
+      "description": "Messages belonging to a live customer support thread (Master Gate verified against parent thread)."
+    },
+    "/department_employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/DepartmentEmployee" },
+      "description": "Department staff roster managed exclusively with full CRUD authority by verified System Administrators."
+    }
+  }
+}
