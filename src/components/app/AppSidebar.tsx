@@ -3,7 +3,6 @@ import {
   Car,
   Compass,
   CreditCard,
-  ExternalLink,
   Globe,
   Headphones,
   History,
@@ -32,6 +31,7 @@ interface AppSidebarProps {
   mobileOpen: boolean;
   hasActiveRide: boolean;
   isAuthenticated: boolean;
+  canAccessAdmin?: boolean;
   onCloseMobile: () => void;
   onNavigate: (screen: AppScreen) => void;
   onOpenAdminPortal?: () => void;
@@ -48,6 +48,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   mobileOpen,
   hasActiveRide,
   isAuthenticated,
+  canAccessAdmin = false,
   onCloseMobile,
   onNavigate,
   onOpenAdminPortal,
@@ -94,9 +95,23 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     { id: 'history', label: isAr ? 'سجل الرحلات' : 'Ride history', icon: History },
     { id: 'support', label: isAr ? 'الدعم' : 'Support', icon: Headphones },
     { id: 'company-info', label: isAr ? 'معلومات الشركة' : 'Company Info', icon: Landmark },
+    ...(canAccessAdmin
+      ? [
+          {
+            id: 'admin' as const,
+            label: isAr ? 'الإدارة' : 'Admin',
+            icon: ShieldCheck,
+          },
+        ]
+      : []),
   ];
 
   const handleSelect = (screen: AppScreen) => {
+    if (screen === 'admin' && onOpenAdminPortal) {
+      onCloseMobile();
+      onOpenAdminPortal();
+      return;
+    }
     onNavigate(screen);
     onCloseMobile();
   };
@@ -157,31 +172,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
         </nav>
 
         <div className="mt-4 pt-4 border-t border-[#124A50]">
-          <button
-            type="button"
-            data-testid="open-standalone-admin-btn"
-            onClick={() => {
-              onCloseMobile();
-              if (onOpenAdminPortal) {
-                onOpenAdminPortal();
-              } else {
-                onNavigate('admin');
-              }
-            }}
-            className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#0B3D43] hover:bg-[#0E5158] border border-[#18646B] text-[#F2F6F4] flex items-center justify-between gap-2 text-sm font-semibold transition-colors whitespace-nowrap"
-          >
-            <span className="flex items-center gap-2.5 min-w-0">
-              <ShieldCheck className="w-4 h-4 text-[#FBBF24] shrink-0" />
-              <span className="truncate">
-                {isAr ? 'نظام الإدارة المستقل' : 'Admin System'}
-              </span>
-            </span>
-            <ExternalLink className="w-3.5 h-3.5 text-[#8BB3B6] shrink-0" />
-          </button>
-
-          <div className="mt-2">
-            <PWAInstallButton lang={lang} />
-          </div>
+          <PWAInstallButton lang={lang} />
         </div>
       </div>
 

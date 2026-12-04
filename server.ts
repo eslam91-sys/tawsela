@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -9,6 +10,11 @@ import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import { createTtlCache } from './src/utils/performance.ts';
 import { createSupportChatHub } from './server/supportChatHub.ts';
+import { createRideDispatchHub } from './server/rideDispatchHub.ts';
+import { createCountryConfigHub } from './server/countryConfigHub.ts';
+import { createPaymentGatewayHub } from './server/payments/paymentAdapters.ts';
+import { createAiAssistantHub } from './server/aiAssistant.ts';
+import { createAdminOpsHub } from './server/adminOpsHub.ts';
 
 interface SafetySessionRecord {
   rideId: string;
@@ -115,6 +121,10 @@ function getExpectedHosts(headers: http.IncomingHttpHeaders): Set<string> {
   }
   hosts.add(`localhost:${PORT}`);
   hosts.add(`127.0.0.1:${PORT}`);
+  if (!IS_PROD) {
+    hosts.add('localhost:5173');
+    hosts.add('127.0.0.1:5173');
+  }
   return hosts;
 }
 
@@ -139,12 +149,8 @@ function extractBearerToken(authHeader: string | undefined): string {
 }
 
 function formatClock(): string {
-  return new Date().toLocaleTimeString('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  });
+  // Store all server event timestamps strictly in UTC ISO-8601; clients localize via Intl.DateTimeFormat
+  return new Date().toISOString();
 }
 
 function safeString(val: unknown, maxLen = 160): string {
@@ -168,6 +174,17 @@ async function startServer(): Promise<void> {
     next();
   });
   app.use(express.json({ limit: '1mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      status: 'ok',
+      service: 'tawseela',
+      appId: 'eg.tawseela.app',
+      aiEnabled: Boolean((process.env.GEMINI_API_KEY ?? '').trim()),
+      timestamp: new Date().toISOString(),
+    });
+  });
 
   const sessions = new Map<string, SafetySessionRecord>();
   const broadcasters = new Map<string, WebSocket>();
@@ -411,9 +428,36 @@ async function startServer(): Promise<void> {
     extractBearerToken,
   });
 
+  // Global Country & Service Zone Configuration Hub (Multi-Country / Multi-Currency + Global Fallback)
+  const countryConfigHub = createCountryConfigHub(app);
+
+  // Global Payment Adapter Registry (Stripe default + automatic local country gateways)
+  createPaymentGatewayHub(app);
+
+  // Real-time Ride Dispatch, Dynamic Country Pricing, PIN & Live Global Fleet WebSocket hub
+  const rideDispatchHub = createRideDispatchHub(app, {
+    verifyAdminToken: verifySafetyAdminToken,
+    extractBearerToken,
+    countryConfigHub,
+  });
+
+  // Server-only Gemini AI Assistant (/api/ai/assistant via @google/genai)
+  createAiAssistantHub(app);
+
+  // Admin KYC Review & Emergency SOS Management hub
+  createAdminOpsHub(app, {
+    verifyAdminToken: verifySafetyAdminToken,
+    extractBearerToken,
+  });
+
   server.on('upgrade', (request, socket, head) => {
     const urlPath = (request.url || '').split('?')[0];
-    if (urlPath !== '/ws/safety-audio' && urlPath !== '/ws/support-chat') {
+    if (
+      urlPath !== '/ws/safety-audio' &&
+      urlPath !== '/ws/support-chat' &&
+      urlPath !== '/ws/fleet' &&
+      urlPath !== '/fleet'
+    ) {
       socket.destroy();
       return;
     }
@@ -421,6 +465,18 @@ async function startServer(): Promise<void> {
     if (!isAllowedOrigin(request.headers.origin, request.headers)) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
+      return;
+    }
+
+    if (urlPath === '/ws/fleet' || urlPath === '/fleet') {
+      if (!rideDispatchHub.canAcceptUpgrade()) {
+        socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      rideDispatchHub.wss.handleUpgrade(request, socket, head, (ws) => {
+        rideDispatchHub.wss.emit('connection', ws, request);
+      });
       return;
     }
 

@@ -2,7 +2,14 @@ import firebaseRulesPlugin from '@firebase/eslint-plugin-security-rules';
 
 export default [
   {
-    ignores: ['dist/**/*', 'node_modules/**/*', '.gmp_cache/**/*', '.playwright-cli/**/*'],
+    ignores: [
+      'dist/**/*',
+      'dev-dist/**/*',
+      'android/**/*',
+      'node_modules/**/*',
+      '.gmp_cache/**/*',
+      '.playwright-cli/**/*',
+    ],
   },
   firebaseRulesPlugin.configs['flat/recommended'],
 ];

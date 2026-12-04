@@ -107,6 +107,7 @@ interface VehicleMapPinProps {
   style: VehicleMarkerStyle;
   isAr: boolean;
   variant?: 'active' | 'fleet' | 'preview';
+  bearingDeg?: number;
   testId?: string;
 }
 
@@ -119,6 +120,7 @@ export const VehicleMapPin: React.FC<VehicleMapPinProps> = ({
   style,
   isAr,
   variant = 'active',
+  bearingDeg,
   testId,
 }) => {
   const isLuxury = category === 'luxury';
@@ -139,8 +141,20 @@ export const VehicleMapPin: React.FC<VehicleMapPinProps> = ({
       data-vehicle-category={category}
       data-icon-id={style.iconId}
       data-accent-color={style.accentColor}
+      data-bearing={typeof bearingDeg === 'number' ? Math.round(bearingDeg) : undefined}
       className="relative inline-flex flex-col items-center select-none"
     >
+      {typeof bearingDeg === 'number' && !isPreview && (
+        <div
+          aria-hidden="true"
+          className="mb-1 w-5 h-5 rounded-full bg-[#072E33]/90 border border-[#FBBF24] flex items-center justify-center shadow-sm transition-transform duration-300 ease-out"
+          style={{ transform: `rotate(${Math.round(bearingDeg)}deg)` }}
+        >
+          <svg viewBox="0 0 16 16" className="w-3 h-3 text-[#FBBF24]" fill="currentColor">
+            <path d="M8 1.5L13 13.5L8 10.5L3 13.5L8 1.5Z" />
+          </svg>
+        </div>
+      )}
       <div
         className={`rounded-xl border-2 bg-white flex flex-col items-center justify-center transition-transform ${
           isPreview

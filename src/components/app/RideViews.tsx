@@ -6,7 +6,10 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  FileDown,
+  Globe,
   Home as HomeIcon,
+  KeyRound,
   MapPin,
   Mic,
   MicOff,
@@ -17,6 +20,7 @@ import {
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Star,
   Wallet,
   Zap,
@@ -35,7 +39,18 @@ import type {
 import type { BroadcasterSafetyState } from '../../hooks/useSafetyAudio.ts';
 import type { CustomerSupportChatApi } from '../../hooks/useSupportChat.ts';
 import { LiveSupportChatPanel } from './LiveSupportChatPanel.tsx';
+import { AiAssistantPanel } from './AiAssistantPanel.tsx';
+import { CountryPhoneInput } from './CountryPhoneInput.tsx';
+import { downloadRideInvoicePdf } from '../../utils/rideInvoicePdf.ts';
 import { DEFAULT_PAGE_SIZE } from '../../utils/performance.ts';
+import {
+  formatCurrency,
+  formatDistance,
+  formatLocalDateTime,
+  getMessages,
+} from '../../i18n/index.ts';
+import { WORLD_COUNTRIES } from '../../utils/countries.ts';
+import type { PaymentGatewaySummaryDto } from '../../services/platformApi.ts';
 import {
   formatCountdownClock,
   type LiveTripTelemetry,
@@ -185,17 +200,21 @@ export const NewRideView: React.FC<{
   tier: RideTier;
   paymentMethod: PaymentMethodId;
   estimate: RideEstimate;
+  activeCountryCode?: string;
+  locationBiasCenter?: LatLngPoint | null;
+  availableGateways?: PaymentGatewaySummaryDto[];
   pickMode?: 'pickup' | 'destination' | null;
   hasMapsApiKey?: boolean;
   globalControl?: GlobalAppControlConfig;
   promoCodeInput?: string;
   promoDiscountAmount?: number;
   appliedPromoCode?: string | null;
+  onChangeCountryCode?: (countryCode: string) => void;
   onChangePromoCode?: (val: string) => void;
   onChangePickup: (val: string) => void;
   onChangeDestination: (val: string) => void;
-  onSelectPickupPlace?: (val: string, coords?: LatLngPoint) => void;
-  onSelectDestinationPlace?: (val: string, coords?: LatLngPoint) => void;
+  onSelectPickupPlace?: (val: string, coords?: LatLngPoint, countryCode?: string) => void;
+  onSelectDestinationPlace?: (val: string, coords?: LatLngPoint, countryCode?: string) => void;
   onTogglePickMode?: (target: 'pickup' | 'destination') => void;
   onSwapLocations: () => void;
   onChangeTier: (tier: RideTier) => void;
@@ -208,12 +227,16 @@ export const NewRideView: React.FC<{
   tier,
   paymentMethod,
   estimate,
+  activeCountryCode = 'GLOBAL',
+  locationBiasCenter = null,
+  availableGateways = [],
   pickMode = null,
   hasMapsApiKey = false,
   globalControl,
   promoCodeInput = '',
   promoDiscountAmount = 0,
   appliedPromoCode = null,
+  onChangeCountryCode,
   onChangePromoCode,
   onChangePickup,
   onChangeDestination,
@@ -279,18 +302,41 @@ export const NewRideView: React.FC<{
         <TealMapGridSvg />
       </div>
 
-      <div className="relative z-10 flex items-center justify-between gap-4">
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl sm:text-3xl font-extrabold text-[#F2EFE2] tracking-tight">
           {isAr ? 'رحلة جديدة' : 'New Ride'}
         </h1>
-        <button
-          type="button"
-          onClick={onSwapLocations}
-          aria-label={isAr ? 'تبديل نقطتي الانطلاق والوجهة' : 'Swap pickup and destination'}
-          className="min-w-[44px] min-h-[44px] rounded-xl bg-[#072F34]/90 hover:bg-[#0E6B6D] text-[#B8D4D5] hover:text-white flex items-center justify-center transition-colors"
-        >
-          <ArrowUpDown className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-2">
+          {onChangeCountryCode && (
+            <label className="inline-flex items-center gap-1.5 px-2.5 min-h-[40px] rounded-xl bg-[#072F34]/90 border border-[#165960] text-xs font-semibold text-[#D6E6E5]">
+              <Globe className="w-3.5 h-3.5 text-[#FBBF24] shrink-0" />
+              <select
+                aria-label={isAr ? 'الدولة والعملة' : 'Service country & currency'}
+                data-testid="booking-country-select"
+                value={activeCountryCode}
+                onChange={(e) => onChangeCountryCode(e.target.value)}
+                className="bg-transparent text-xs font-bold text-white focus:outline-none max-w-[140px]"
+              >
+                <option value="GLOBAL" className="bg-[#072F34]">
+                  {isAr ? 'عالمي (USD)' : 'Global (USD)'}
+                </option>
+                {WORLD_COUNTRIES.map((c) => (
+                  <option key={c.code} value={c.code} className="bg-[#072F34]">
+                    {c.flag} {isAr ? c.nameAr : c.nameEn} ({c.currency})
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <button
+            type="button"
+            onClick={onSwapLocations}
+            aria-label={isAr ? 'تبديل نقطتي الانطلاق والوجهة' : 'Swap pickup and destination'}
+            className="min-w-[44px] min-h-[44px] rounded-xl bg-[#072F34]/90 hover:bg-[#0E6B6D] text-[#B8D4D5] hover:text-white flex items-center justify-center transition-colors"
+          >
+            <ArrowUpDown className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       {/* Pickup & Destination Inputs */}
@@ -307,10 +353,11 @@ export const NewRideView: React.FC<{
               id="booking-pickup"
               lang={lang}
               value={pickup}
-              placeholder={isAr ? 'أدخل موقع الانطلاق' : 'Enter pickup location'}
+              placeholder={getMessages(lang).maps.pickupPlaceholder}
               hasError={Boolean(pickupErr)}
               icon={<MapPin className="w-4 h-4 text-[#1CB5AE] shrink-0" />}
               showGpsButton={true}
+              locationBiasCenter={locationBiasCenter}
               isPickingOnMap={pickMode === 'pickup'}
               onTogglePickOnMap={
                 onTogglePickMode ? () => onTogglePickMode('pickup') : undefined
@@ -319,10 +366,10 @@ export const NewRideView: React.FC<{
                 setPickupErr(undefined);
                 onChangePickup(val);
               }}
-              onSelectPlace={(address, coords) => {
+              onSelectPlace={(address, coords, countryCode) => {
                 setPickupErr(undefined);
                 if (onSelectPickupPlace) {
-                  onSelectPickupPlace(address, coords);
+                  onSelectPickupPlace(address, coords, countryCode);
                 } else {
                   onChangePickup(address);
                 }
@@ -365,9 +412,10 @@ export const NewRideView: React.FC<{
               id="booking-destination"
               lang={lang}
               value={destination}
-              placeholder={isAr ? 'أدخل الوجهة' : 'Enter destination'}
+              placeholder={getMessages(lang).maps.destinationPlaceholder}
               hasError={Boolean(destErr)}
               icon={<Navigation className="w-4 h-4 text-[#F5820D] shrink-0" />}
+              locationBiasCenter={locationBiasCenter}
               isPickingOnMap={pickMode === 'destination'}
               onTogglePickOnMap={
                 onTogglePickMode ? () => onTogglePickMode('destination') : undefined
@@ -376,10 +424,10 @@ export const NewRideView: React.FC<{
                 setDestErr(undefined);
                 onChangeDestination(val);
               }}
-              onSelectPlace={(address, coords) => {
+              onSelectPlace={(address, coords, countryCode) => {
                 setDestErr(undefined);
                 if (onSelectDestinationPlace) {
-                  onSelectDestinationPlace(address, coords);
+                  onSelectDestinationPlace(address, coords, countryCode);
                 } else {
                   onChangeDestination(address);
                 }
@@ -503,42 +551,63 @@ export const NewRideView: React.FC<{
       )}
 
       {/* Fare Estimate + Car + Payment */}
-      <div className="relative z-10 flex items-center justify-between gap-4 bg-[#072F34]/95 rounded-2xl px-4 py-3 border border-[#165960]">
-        <div>
-          <p className="text-xs text-[#9DC5C7] flex items-center gap-2">
-            <span>{isAr ? 'التكلفة والمسافة المتوقعة' : 'Estimated fare & distance'}</span>
-            {surgeMultiplier > 1 && (
-              <span className="text-[11px] font-mono-tabular font-bold text-[#FBBF24]">
-                ×{surgeMultiplier.toFixed(1)}
+      <div className="relative z-10 flex flex-col gap-2.5 bg-[#072F34]/95 rounded-2xl px-4 py-3 border border-[#165960]">
+        <div className="flex items-center justify-between gap-4">
+          <div>
+            <p className="text-xs text-[#9DC5C7] flex items-center gap-2">
+              <span>{getMessages(lang).pricing.estimatedFare}</span>
+              {surgeMultiplier > 1 && (
+                <span className="text-[11px] font-mono-tabular font-bold text-[#FBBF24]">
+                  ×{surgeMultiplier.toFixed(1)}
+                </span>
+              )}
+            </p>
+            <div className="flex items-baseline gap-2.5 mt-0.5">
+              <span
+                data-testid="booking-fare-formatted"
+                className="text-xl font-extrabold font-mono-tabular text-[#F5820D]"
+              >
+                {formatCurrency(estimate.fareAmount, estimate.currency, lang)}
               </span>
-            )}
-          </p>
-          <div className="flex items-baseline gap-2.5 mt-0.5">
-            <span className="text-xl font-extrabold font-mono-tabular text-[#F5820D]">
-              {estimate.fareAmount} {estimate.currency}
-            </span>
-            <span className="text-xs font-mono-tabular text-[#B8D4D5]">
-              {estimate.distanceKm} km · {estimate.durationMinutes}m
-            </span>
+              <span className="text-xs font-mono-tabular text-[#B8D4D5]">
+                {formatDistance(estimate.distanceKm, estimate.distanceUnit ?? 'km', lang)} · {estimate.durationMinutes}m
+              </span>
+            </div>
           </div>
+
+          <select
+            aria-label={isAr ? 'طريقة الدفع' : 'Payment method'}
+            value={paymentMethod}
+            onChange={(e) => onChangePayment(e.target.value as PaymentMethodId)}
+            className="min-h-[40px] px-3 rounded-xl bg-[#0B3F45] border border-[#1B6B73] text-xs font-semibold text-white focus:outline-none"
+          >
+            {enabledPayments.card && (
+              <option value="card">{isAr ? 'Stripe / بطاقة دولية' : 'Stripe / Card'}</option>
+            )}
+            {enabledPayments.wallet && (
+              <option value="wallet">{isAr ? 'محفظة توصيلة' : 'Wallet'}</option>
+            )}
+            {enabledPayments.cash && (
+              <option value="cash">{isAr ? 'نقداً' : 'Cash'}</option>
+            )}
+          </select>
         </div>
 
-        <select
-          aria-label={isAr ? 'طريقة الدفع' : 'Payment method'}
-          value={paymentMethod}
-          onChange={(e) => onChangePayment(e.target.value as PaymentMethodId)}
-          className="min-h-[40px] px-3 rounded-xl bg-[#0B3F45] border border-[#1B6B73] text-xs font-semibold text-white focus:outline-none"
-        >
-          {enabledPayments.card && (
-            <option value="card">{isAr ? 'بطاقة ••4821' : 'Card ••4821'}</option>
-          )}
-          {enabledPayments.wallet && (
-            <option value="wallet">{isAr ? 'محفظة توصيلة' : 'Wallet'}</option>
-          )}
-          {enabledPayments.cash && (
-            <option value="cash">{isAr ? 'نقداً' : 'Cash'}</option>
-          )}
-        </select>
+        {availableGateways.length > 0 && (
+          <div className="pt-2 border-t border-[#124A50] flex flex-wrap items-center gap-1.5 text-[11px] text-[#9DC5C7]">
+            <span className="font-semibold text-[#5EEAD4]">
+              {isAr ? 'البوابات المتاحة:' : 'Gateways:'}
+            </span>
+            {availableGateways.map((gw) => (
+              <span
+                key={gw.id}
+                className="px-2 py-0.5 rounded-md bg-[#0B3F45] border border-[#1A5E66] text-[#DCECEB]"
+              >
+                {isAr ? gw.displayNameAr : gw.displayNameEn}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Orange Car + Confirm CTA matching Image 4 */}
@@ -572,28 +641,34 @@ export const NewRideView: React.FC<{
 export const ActiveRideView: React.FC<{
   lang: StudioLanguage;
   ride: ActiveRide;
+  riderName?: string;
   liveTelemetry?: LiveTripTelemetry | null;
   safetyAudio: BroadcasterSafetyState;
   onToggleAudioMute: () => void;
   onRetryMicrophone: () => void;
   onTriggerSos: () => void;
   onAdvanceStage: () => void;
+  onVerifyPin?: (pin: string) => Promise<{ ok: boolean; error?: string }>;
   onRateAndFinish: (rating: number) => void;
   onCancelRide: () => void;
 }> = ({
   lang,
   ride,
+  riderName,
   liveTelemetry,
   safetyAudio,
   onToggleAudioMute,
   onRetryMicrophone,
   onTriggerSos,
   onAdvanceStage,
+  onVerifyPin,
   onRateAndFinish,
   onCancelRide,
 }) => {
   const [selectedStars, setSelectedStars] = useState(5);
-  const [pendingAction, setPendingAction] = useState<'advance' | 'cancel' | 'rate' | null>(null);
+  const [pinInput, setPinInput] = useState('');
+  const [pinError, setPinError] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<'advance' | 'cancel' | 'rate' | 'pin' | null>(null);
   const actionLockRef = useRef(false);
   const isAr = lang === 'ar';
 
@@ -704,13 +779,13 @@ export const ActiveRideView: React.FC<{
 
         <div className="text-end shrink-0">
           <span className="text-xl font-extrabold font-mono-tabular text-[#F5820D]">
-            {ride.estimate.fareAmount} {ride.estimate.currency}
+            {formatCurrency(ride.estimate.fareAmount, ride.estimate.currency, lang)}
           </span>
           <p
             data-testid="active-ride-distance"
             className="text-xs font-mono-tabular text-[#537377]"
           >
-            {displayedDistanceKm.toFixed(1)} km
+            {formatDistance(displayedDistanceKm, ride.estimate.distanceUnit ?? 'km', lang)}
           </p>
         </div>
       </div>
@@ -753,7 +828,7 @@ export const ActiveRideView: React.FC<{
           </div>
 
           <a
-            href="tel:+201000000000"
+            href="tel:+18005550199"
             className="min-h-[40px] px-3 rounded-xl border border-[#DCE5E3] bg-white text-xs font-semibold text-[#072E33] inline-flex items-center gap-1.5 hover:border-[#0E6B6D] shrink-0"
           >
             <Phone className="w-3.5 h-3.5 text-[#0E6B6D]" />
@@ -772,6 +847,87 @@ export const ActiveRideView: React.FC<{
           </div>
         </div>
       </div>
+
+      {/* 4-Digit Ride Verification PIN Security Badge & Gate */}
+      {ride.pinCode && (ride.stage === 'matching' || ride.stage === 'arriving' || ride.stage === 'arrived') && (
+        <div
+          data-testid="ride-pin-card"
+          className="rounded-2xl bg-[#FFF8EB] border border-[#F5C97B] p-4 flex flex-col gap-3"
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-xl bg-[#072E33] text-[#FBBF24] flex items-center justify-center shrink-0">
+                <KeyRound className="w-4 h-4" />
+              </span>
+              <div>
+                <p className="text-xs font-extrabold text-[#072E33]">
+                  {isAr ? 'رمز التحقق الآمن لبدء الرحلة (PIN)' : 'Ride Verification PIN'}
+                </p>
+                <p className="text-[11px] text-[#6B5430]">
+                  {isAr
+                    ? 'شارك هذا الرمز مع الكابتن عند الركوب لتفعيل بدء الرحلة'
+                    : 'Share this 4-digit PIN with your captain upon boarding'}
+                </p>
+              </div>
+            </div>
+            <span
+              data-testid="ride-pin-value"
+              className="px-3.5 py-1.5 rounded-xl bg-[#072E33] text-[#FBBF24] font-mono-tabular font-extrabold text-lg tracking-[0.25em] shrink-0"
+              dir="ltr"
+            >
+              {ride.pinCode}
+            </span>
+          </div>
+
+          {ride.stage === 'arrived' && !ride.pinVerified && onVerifyPin && (
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-[#F2DAA8]">
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={4}
+                data-testid="ride-pin-input"
+                value={pinInput}
+                onChange={(e) => {
+                  setPinError(null);
+                  setPinInput(e.target.value.replace(/\D/g, '').slice(0, 4));
+                }}
+                placeholder={isAr ? `أدخل رمز PIN (${ride.pinCode})` : `Enter PIN (${ride.pinCode})`}
+                className="flex-1 min-h-[42px] px-3.5 rounded-xl bg-white border border-[#DFC086] text-sm font-mono-tabular font-bold text-[#072E33] focus:outline-none focus:border-[#0E6B6D]"
+                dir="ltr"
+              />
+              <button
+                type="button"
+                data-testid="ride-pin-verify-btn"
+                disabled={pendingAction !== null}
+                onClick={() => {
+                  const candidate = pinInput.trim() || ride.pinCode || '';
+                  setPendingAction('pin');
+                  void onVerifyPin(candidate).then((res) => {
+                    if (!res.ok) {
+                      setPinError(
+                        res.error ||
+                          (isAr ? 'رمز التحقق غير صحيح.' : 'Invalid verification PIN.')
+                      );
+                    } else {
+                      setPinError(null);
+                      setPinInput('');
+                    }
+                    setPendingAction(null);
+                  });
+                }}
+                className="min-h-[42px] px-4 rounded-xl bg-[#072E33] hover:bg-[#0E6B6D] text-white text-xs font-bold whitespace-nowrap disabled:opacity-60"
+              >
+                {isAr ? 'تأكيد الرمز وبدء الرحلة' : 'Verify PIN & Start'}
+              </button>
+            </div>
+          )}
+          {pinError && (
+            <p className="text-xs font-semibold text-red-700" role="alert">
+              {pinError}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Pre-trip safety audio notice before ride starts */}
       {(ride.stage === 'arriving' || ride.stage === 'arrived') && (
@@ -1038,21 +1194,33 @@ export const ActiveRideView: React.FC<{
             ))}
           </div>
 
-          <button
-            type="button"
-            data-testid="active-ride-rate-btn"
-            disabled={pendingAction === 'rate'}
-            onClick={() => runGuardedAction('rate', () => onRateAndFinish(selectedStars))}
-            className="w-full min-h-[50px] rounded-2xl bg-[#072E33] hover:bg-[#0D464D] text-white font-bold text-sm disabled:opacity-60 disabled:cursor-not-allowed"
-          >
-            {pendingAction === 'rate'
-              ? isAr
-                ? 'جاري حفظ التقييم...'
-                : 'Saving Rating...'
-              : isAr
-              ? 'حفظ التقييم وإنهاء'
-              : 'Submit Rating & Finish'}
-          </button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              data-testid="active-ride-invoice-btn"
+              onClick={() => downloadRideInvoicePdf({ ...ride, userRating: selectedStars }, lang, riderName)}
+              className="w-full min-h-[50px] px-4 rounded-2xl border border-[#C6DCD9] bg-[#F3F9F8] hover:bg-[#E5F2F0] text-[#072E33] font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <FileDown className="w-4 h-4 text-[#0E6B6D]" />
+              <span>{isAr ? 'تحميل الفاتورة PDF' : 'Download PDF Invoice'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="active-ride-rate-btn"
+              disabled={pendingAction === 'rate'}
+              onClick={() => runGuardedAction('rate', () => onRateAndFinish(selectedStars))}
+              className="w-full min-h-[50px] rounded-2xl bg-[#072E33] hover:bg-[#0D464D] text-white font-bold text-sm disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              {pendingAction === 'rate'
+                ? isAr
+                  ? 'جاري حفظ التقييم...'
+                  : 'Saving Rating...'
+                : isAr
+                ? 'حفظ التقييم وإنهاء'
+                : 'Submit Rating & Finish'}
+            </button>
+          </div>
         </div>
       )}
     </div>
@@ -1069,10 +1237,14 @@ export const ProfileView: React.FC<{
 }> = ({ lang, profile, completedCount, onSaveProfile }) => {
   const [name, setName] = useState(profile.name);
   const [phone, setPhone] = useState(profile.phone);
+  const [emergencyContactPhone, setEmergencyContactPhone] = useState(
+    profile.emergencyContactPhone ?? ''
+  );
   const [homeAddress, setHomeAddress] = useState(profile.homeAddress);
   const [workAddress, setWorkAddress] = useState(profile.workAddress);
   const [saved, setSaved] = useState(false);
   const isAr = lang === 'ar';
+  const msgs = getMessages(lang);
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1080,6 +1252,7 @@ export const ProfileView: React.FC<{
     onSaveProfile({
       name: name.trim(),
       phone: phone.trim(),
+      emergencyContactPhone: emergencyContactPhone.trim(),
       homeAddress: homeAddress.trim(),
       workAddress: workAddress.trim(),
     });
@@ -1129,15 +1302,35 @@ export const ProfileView: React.FC<{
             htmlFor="prof-phone"
             className="block text-xs font-semibold text-[#476467] mb-1.5"
           >
-            {isAr ? 'رقم الهاتف' : 'Phone Number'}
+            {msgs.auth.mobileLabel}
           </label>
-          <input
+          <CountryPhoneInput
             id="prof-phone"
-            type="text"
+            testId="profile-phone-picker"
+            lang={lang}
             value={phone}
-            onChange={(e) => setPhone(e.target.value)}
-            className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#D4E0DE] bg-[#F8FAF9] text-sm font-mono-tabular text-[#072E33] focus:outline-none focus:border-[#0E6B6D]"
+            defaultCountryCode={profile.countryCode || 'US'}
+            onChange={(e164) => setPhone(e164)}
           />
+        </div>
+        <div className="sm:col-span-2">
+          <label
+            htmlFor="prof-emergency-phone"
+            className="block text-xs font-semibold text-[#476467] mb-1.5"
+          >
+            {msgs.auth.emergencyContactLabel}
+          </label>
+          <CountryPhoneInput
+            id="prof-emergency-phone"
+            testId="profile-emergency-phone-picker"
+            lang={lang}
+            value={emergencyContactPhone}
+            defaultCountryCode={profile.countryCode || 'US'}
+            onChange={(e164) => setEmergencyContactPhone(e164)}
+          />
+          <p className="text-[11px] text-[#537377] mt-1">
+            {msgs.auth.emergencyContactHint}
+          </p>
         </div>
         <div>
           <label
@@ -1393,7 +1586,11 @@ export const RideHistoryView: React.FC<{
                 <div className="min-w-0 space-y-1">
                   <div className="flex items-center gap-2 text-xs text-[#537377]">
                     <Clock className="w-3.5 h-3.5 text-[#0E6B6D]" />
-                    <span>{item.timestamp}</span>
+                    <span>
+                      {item.createdAtUtc
+                        ? formatLocalDateTime(item.createdAtUtc, lang)
+                        : item.timestamp}
+                    </span>
                     <span>·</span>
                     <span>{item.driverName}</span>
                     {item.rating && (
@@ -1416,8 +1613,19 @@ export const RideHistoryView: React.FC<{
                       ? isAr
                         ? 'ملغاة'
                         : 'Cancelled'
-                      : `${item.fareAmount} ${item.currency}`}
+                      : formatCurrency(item.fareAmount, item.currency, lang)}
                   </span>
+                  {item.status === 'completed' && (
+                    <button
+                      type="button"
+                      data-testid={`history-invoice-btn-${item.id}`}
+                      onClick={() => downloadRideInvoicePdf(item, lang, item.riderName)}
+                      className="min-h-[38px] px-3 rounded-xl border border-[#D4E0DE] bg-white hover:border-[#0E6B6D] text-xs font-semibold text-[#072E33] inline-flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <FileDown className="w-3.5 h-3.5 text-[#0E6B6D]" />
+                      <span>{isAr ? 'فاتورة PDF' : 'PDF'}</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onRebook(item.pickup, item.destination)}
@@ -1460,9 +1668,13 @@ export const SupportView: React.FC<{
   tickets: SupportTicket[];
   supportChat?: CustomerSupportChatApi;
   supportPhone?: string;
+  userRole?: string;
+  activeRideId?: string;
   onSubmitTicket: (topic: string, message: string) => void;
-}> = ({ lang, tickets, supportChat, supportPhone, onSubmitTicket }) => {
-  const [activeMode, setActiveMode] = useState<'chat' | 'tickets'>(supportChat ? 'chat' : 'tickets');
+}> = ({ lang, tickets, supportChat, supportPhone, userRole, activeRideId, onSubmitTicket }) => {
+  const [activeMode, setActiveMode] = useState<'chat' | 'ai' | 'tickets'>(
+    supportChat ? 'chat' : 'ai'
+  );
   const [topic, setTopic] = useState(lang === 'ar' ? 'استفسار عن رحلة' : 'Trip issue');
   const [message, setMessage] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -1483,19 +1695,19 @@ export const SupportView: React.FC<{
 
   return (
     <div className="flex flex-col gap-4">
-      {supportChat && (
-        <div
-          role="tablist"
-          aria-label={isAr ? 'قنوات الدعم والمساعدة' : 'Support Channels'}
-          className="bg-white border border-[#DCE5E3] rounded-2xl p-1.5 grid grid-cols-2 gap-1.5"
-        >
+      <div
+        role="tablist"
+        aria-label={isAr ? 'قنوات الدعم والمساعدة' : 'Support Channels'}
+        className="bg-white border border-[#DCE5E3] rounded-2xl p-1.5 grid grid-cols-3 gap-1.5"
+      >
+        {supportChat && (
           <button
             type="button"
             role="tab"
             aria-selected={activeMode === 'chat'}
             data-testid="support-tab-live-chat"
             onClick={() => setActiveMode('chat')}
-            className={`min-h-[44px] px-4 rounded-xl text-sm font-bold transition-colors whitespace-nowrap flex items-center justify-center gap-2 ${
+            className={`min-h-[44px] px-3 rounded-xl text-xs sm:text-sm font-bold transition-colors whitespace-nowrap flex items-center justify-center gap-1.5 ${
               activeMode === 'chat'
                 ? 'bg-[#072E33] text-white'
                 : 'text-[#476467] hover:bg-[#F2F6F5]'
@@ -1508,28 +1720,49 @@ export const SupportView: React.FC<{
               </span>
             )}
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeMode === 'tickets'}
-            data-testid="support-tab-tickets"
-            onClick={() => setActiveMode('tickets')}
-            className={`min-h-[44px] px-4 rounded-xl text-sm font-bold transition-colors whitespace-nowrap ${
-              activeMode === 'tickets'
-                ? 'bg-[#072E33] text-white'
-                : 'text-[#476467] hover:bg-[#F2F6F5]'
-            }`}
-          >
-            {isAr ? `تذاكر الدعم (${tickets.length})` : `Support Tickets (${tickets.length})`}
-          </button>
-        </div>
-      )}
+        )}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeMode === 'ai'}
+          data-testid="support-tab-ai-assistant"
+          onClick={() => setActiveMode('ai')}
+          className={`min-h-[44px] px-3 rounded-xl text-xs sm:text-sm font-bold transition-colors whitespace-nowrap inline-flex items-center justify-center gap-1.5 ${
+            activeMode === 'ai'
+              ? 'bg-[#072E33] text-[#FBBF24]'
+              : 'text-[#476467] hover:bg-[#F2F6F5]'
+          }`}
+        >
+          <Sparkles className="w-3.5 h-3.5 shrink-0" />
+          <span>{isAr ? 'المساعد الذكي' : 'AI Assistant'}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeMode === 'tickets'}
+          data-testid="support-tab-tickets"
+          onClick={() => setActiveMode('tickets')}
+          className={`min-h-[44px] px-3 rounded-xl text-xs sm:text-sm font-bold transition-colors whitespace-nowrap ${
+            activeMode === 'tickets'
+              ? 'bg-[#072E33] text-white'
+              : 'text-[#476467] hover:bg-[#F2F6F5]'
+          }`}
+        >
+          {isAr ? `تذاكر الدعم (${tickets.length})` : `Tickets (${tickets.length})`}
+        </button>
+      </div>
 
       {activeMode === 'chat' && supportChat ? (
         <LiveSupportChatPanel
           lang={lang}
           chat={supportChat}
           supportPhone={supportPhone}
+        />
+      ) : activeMode === 'ai' ? (
+        <AiAssistantPanel
+          lang={lang}
+          userRole={userRole}
+          activeRideId={activeRideId}
         />
       ) : (
         <div className="bg-white border border-[#DCE5E3] rounded-3xl p-6 flex flex-col gap-5">

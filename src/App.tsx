@@ -145,13 +145,12 @@ import {
   RideHistoryView,
   SupportView,
 } from './components/app/RideViews.tsx';
-import { AdminView } from './components/admin/AdminView.tsx';
-import { AdminPortalShell } from './components/admin/AdminPortalShell.tsx';
 import { AdminLogin } from './components/admin/AdminLogin.tsx';
 import { AdminDashboard } from './components/admin/AdminDashboard.tsx';
 import {
   ADMIN_SESSION_STORAGE_KEY,
   clearAdminSession,
+  isAdminAuthorizedUser,
   readAdminSession,
   resolveAdminRouteGuard,
   type AdminAuthSession,
@@ -163,6 +162,20 @@ import { ToastContainer } from './components/app/ToastContainer.tsx';
 import { LiveSupportChatWidget } from './components/app/LiveSupportChatPanel.tsx';
 import { useSafetyAudio } from './hooks/useSafetyAudio.ts';
 import { useSupportChat } from './hooks/useSupportChat.ts';
+import {
+  platformApi,
+  type CountryServiceConfigDto,
+  type PaymentGatewaySummaryDto,
+} from './services/platformApi.ts';
+import {
+  detectUserLocation,
+  type GeoLocationDetection,
+} from './utils/geolocation.ts';
+import {
+  formatCurrency,
+  getLanguageDirection,
+} from './i18n/index.ts';
+import { findCountryByCode } from './utils/countries.ts';
 
 const STORAGE_PROFILE_KEY = 'tawseela_app_profile_v1';
 const STORAGE_HISTORY_KEY = 'tawseela_app_history_v1';
@@ -235,10 +248,11 @@ function detectInitialAdminSection(): AdminPortalSectionId {
 
 const GOOGLE_MAPS_API_KEY =
   (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() ?? '';
-const MAPS_LIBRARIES: ('marker' | 'places' | 'routes')[] = [
+const MAPS_LIBRARIES: ('marker' | 'places' | 'routes' | 'geocoding')[] = [
   'marker',
   'places',
   'routes',
+  'geocoding',
 ];
 
 export default function App() {
@@ -441,10 +455,17 @@ export default function App() {
 
   const [promoCodeInput, setPromoCodeInput] = useState('');
 
-  const [pickup, setPickup] = useState('ميدان التحرير، القاهرة');
-  const [destination, setDestination] = useState('مطار القاهرة الدولي — صالة 3');
+  const [pickup, setPickup] = useState('Central Station');
+  const [destination, setDestination] = useState('International Airport');
   const [pickupCoords, setPickupCoords] = useState<LatLngPoint | undefined>();
   const [destCoords, setDestCoords] = useState<LatLngPoint | undefined>();
+  const [userGeo, setUserGeo] = useState<GeoLocationDetection | null>(null);
+  const [activeCountryCode, setActiveCountryCode] = useState<string>('GLOBAL');
+  const [activeCountryConfig, setActiveCountryConfig] =
+    useState<CountryServiceConfigDto | null>(null);
+  const [availableGateways, setAvailableGateways] = useState<
+    PaymentGatewaySummaryDto[]
+  >([]);
   const [pickMode, setPickMode] = useState<'pickup' | 'destination' | null>(null);
   const [liveRouteMetrics, setLiveRouteMetrics] = useState<{
     distanceKm: number;
@@ -484,7 +505,6 @@ export default function App() {
     if (guard.isAdminPortal && guard.view) {
       setPortal('admin');
       setAdminView(guard.view);
-      setInitialAdminSection(detectInitialAdminSection());
       if (
         guard.canonicalPath &&
         window.location.pathname.toLowerCase() !== guard.canonicalPath
@@ -507,7 +527,6 @@ export default function App() {
     const validSession = readAdminSession();
     setAdminSession(validSession);
     setPortal('admin');
-    setInitialAdminSection('overview');
     if (validSession) {
       setAdminView('dashboard');
       if (typeof window !== 'undefined') {
@@ -541,22 +560,10 @@ export default function App() {
     }
   }, []);
 
-  const handleOpenEnterpriseAdmin = useCallback(() => {
-    const validSession = readAdminSession();
-    if (!validSession) {
-      setAdminSession(null);
-      setAdminView('login');
-      if (typeof window !== 'undefined') {
-        window.history.replaceState({}, '', '/admin/login');
-      }
-      return;
-    }
-    setAdminSession(validSession);
-    setAdminView('enterprise');
-    if (typeof window !== 'undefined') {
-      window.history.pushState({}, '', '/admin/enterprise');
-    }
-  }, []);
+  const canAccessAdmin = useMemo(
+    () => isAdminAuthorizedUser(adminSession, firebaseUser),
+    [adminSession, firebaseUser]
+  );
 
   const exitToRiderApp = useCallback((targetScreen: 'home' | 'new-ride' = 'home') => {
     setBannerMessage(null);
@@ -666,8 +673,42 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.lang = lang;
-    document.documentElement.dir = isAr ? 'rtl' : 'ltr';
-  }, [lang, isAr]);
+    document.documentElement.dir = getLanguageDirection(lang);
+  }, [lang]);
+
+  // Auto-detect user location via GPS -> IP -> Global Neutral Fallback (zero single-country lock)
+  useEffect(() => {
+    let active = true;
+    void detectUserLocation().then((geo) => {
+      if (!active) return;
+      setUserGeo(geo);
+      if (geo.countryCode && geo.countryCode !== 'GLOBAL') {
+        setActiveCountryCode((prev) => (prev === 'GLOBAL' ? geo.countryCode : prev));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Load dynamic country tariff/currency config and payment adapters whenever activeCountryCode changes
+  useEffect(() => {
+    let active = true;
+    void platformApi.getCountryConfig(activeCountryCode).then((res) => {
+      if (!active || !res.ok) return;
+      setActiveCountryConfig(res.data.config);
+      void platformApi
+        .getPaymentMethods(res.data.config.countryCode, res.data.config.currency)
+        .then((pmRes) => {
+          if (active && pmRes.ok) {
+            setAvailableGateways(pmRes.data.gateways);
+          }
+        });
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeCountryCode]);
 
   useEffect(() => {
     try {
@@ -713,6 +754,46 @@ export default function App() {
           pricing
         )
       : calculateRideEstimate(pickup, destination, tier, lang, pricing);
+
+    if (activeCountryConfig) {
+      const cfg = activeCountryConfig;
+      const distInUnit =
+        cfg.distanceUnit === 'mi' ? raw.distanceKm * 0.621371 : raw.distanceKm;
+      const tierMult =
+        tier === 'flash'
+          ? cfg.flashMultiplier
+          : tier === 'comfort'
+          ? cfg.comfortMultiplier
+          : cfg.standardMultiplier;
+      const effectiveSurge = Math.max(globalControl.surgeMultiplier, cfg.surgeMultiplier);
+      const subtotal = Math.max(
+        cfg.minimumFare,
+        (cfg.baseFare +
+          distInUnit * cfg.perDistanceUnitRate +
+          raw.durationMinutes * cfg.perMinuteRate) *
+          tierMult *
+          effectiveSurge
+      );
+      const decimals =
+        cfg.currency === 'KWD' || cfg.currency === 'BHD' || cfg.currency === 'OMR' || cfg.currency === 'JOD'
+          ? 3
+          : 2;
+      const taxAmount = Number((subtotal * cfg.taxRate).toFixed(decimals));
+      const fareAmount = Number((subtotal + taxAmount).toFixed(decimals));
+      const commissionAmount = Number((subtotal * cfg.commissionRate).toFixed(decimals));
+
+      return {
+        ...raw,
+        countryCode: cfg.countryCode,
+        distanceUnit: cfg.distanceUnit,
+        currency: cfg.currency,
+        subtotalAmount: Number(subtotal.toFixed(decimals)),
+        taxAmount,
+        commissionAmount,
+        fareAmount,
+      };
+    }
+
     return applySurgeToEstimate(raw, globalControl.surgeMultiplier);
   }, [
     liveRouteMetrics,
@@ -721,6 +802,7 @@ export default function App() {
     tier,
     lang,
     pricing,
+    activeCountryConfig,
     globalControl.surgeMultiplier,
   ]);
 
@@ -875,6 +957,16 @@ export default function App() {
     if (!activeRide) return;
     triggerSafetyAudioSos();
     notifyRideStatus('sos', activeRide);
+    void platformApi.triggerSos({
+      rideId: activeRide.id,
+      reporterName: profile.name,
+      driverName: activeRide.driverName,
+      vehiclePlate: activeRide.vehiclePlate,
+      pickup: activeRide.pickup,
+      destination: activeRide.destination,
+      lat: pickupCoords?.lat ?? userGeo?.lat,
+      lng: pickupCoords?.lng ?? userGeo?.lng,
+    });
     setTickets((prev) => [
       {
         id: `sos-${Date.now()}`,
@@ -1034,7 +1126,9 @@ export default function App() {
   };
 
   const handleConfirmRide = () => {
-    const ride = createActiveRide(
+    const idempotencyKey = `req-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const fallbackPin = String(Math.floor(1000 + Math.random() * 9000));
+    const localRide = createActiveRide(
       pickup,
       destination,
       tier,
@@ -1043,7 +1137,15 @@ export default function App() {
       pricing,
       captains
     );
-    const createdRide = { ...ride, estimate };
+    const optimisticRide: ActiveRide = {
+      ...localRide,
+      countryCode: activeCountryCode,
+      estimate,
+      pinCode: fallbackPin,
+      pinVerified: false,
+      createdAtUtc: new Date().toISOString(),
+    };
+
     if (promoResult.matchedPromo) {
       setPromoCodes((prev) =>
         prev.map((p) =>
@@ -1051,10 +1153,103 @@ export default function App() {
         )
       );
     }
-    setActiveRide(createdRide);
+
+    setActiveRide(optimisticRide);
     setPickMode(null);
     setScreen('active-ride');
-    notifyRideStatus('matching', createdRide);
+    notifyRideStatus('matching', optimisticRide);
+
+    const activeCountryMeta = findCountryByCode(activeCountryCode);
+    const effectivePickupCoords =
+      pickupCoords ??
+      (userGeo && userGeo.source !== 'global-fallback'
+        ? { lat: userGeo.lat, lng: userGeo.lng }
+        : activeCountryMeta?.defaultCenter);
+
+    // Synchronize with race-condition-safe server dispatch & authoritative multi-currency fare/PIN
+    void platformApi
+      .createRide({
+        idempotencyKey,
+        countryCode: activeCountryCode,
+        riderId: profile.uid || 'rider-1',
+        riderName: profile.name,
+        pickup,
+        destination,
+        pickupCoords: effectivePickupCoords,
+        destCoords,
+        distanceKm: liveRouteMetrics?.distanceKm ?? estimate.distanceKm,
+        durationMinutes: liveRouteMetrics?.durationMinutes ?? estimate.durationMinutes,
+        tier,
+        paymentMethod: profile.preferredPayment,
+        lang,
+        promoCode: promoCodeInput || undefined,
+      })
+      .then((res) => {
+        if (!res.ok) return;
+        const srv = res.data.ride;
+        setActiveRide((prev) => {
+          if (!prev || prev.id !== optimisticRide.id) return prev;
+          return {
+            ...prev,
+            id: srv.id,
+            code: srv.code,
+            countryCode: srv.countryCode,
+            driverId: srv.driverId,
+            driverName: srv.driverName,
+            driverRating: srv.driverRating,
+            vehicleModel: srv.vehicleModel,
+            vehiclePlate: srv.vehiclePlate,
+            pinCode: srv.pinCode,
+            pinVerified: srv.pinVerified,
+            createdAtUtc: srv.createdAt,
+            estimate: {
+              countryCode: srv.countryCode,
+              distanceKm: srv.distanceKm,
+              distanceUnit: srv.distanceUnit,
+              durationMinutes: srv.durationMinutes,
+              etaMinutes: srv.etaMinutes,
+              subtotalAmount: srv.subtotalAmount,
+              taxAmount: srv.taxAmount,
+              commissionAmount: srv.commissionAmount,
+              fareAmount: srv.fareAmount,
+              currency: srv.currency,
+            },
+          };
+        });
+      });
+  };
+
+  const handleVerifyRidePin = async (
+    pin: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!activeRide) return { ok: false, error: 'No active ride' };
+    const cleanPin = pin.trim();
+    if (activeRide.pinCode && cleanPin !== activeRide.pinCode) {
+      return {
+        ok: false,
+        error: isAr
+          ? 'رمز التحقق (PIN) غير مطابق. تأكد من الأرقام الأربعة.'
+          : 'Incorrect 4-digit PIN. Please check and try again.',
+      };
+    }
+
+    const res = await platformApi.verifyRidePin(activeRide.id, cleanPin);
+    if (!res.ok && res.status === 400) {
+      return {
+        ok: false,
+        error: isAr ? 'رمز التحقق غير صحيح.' : res.error,
+      };
+    }
+
+    const updatedRide: ActiveRide = {
+      ...activeRide,
+      pinVerified: true,
+      stage: 'in-progress',
+    };
+    setLiveRideTelemetry(null);
+    setActiveRide(updatedRide);
+    notifyRideStatus('in-progress', updatedRide);
+    return { ok: true };
   };
 
   const handleRouteComputed = useCallback((metrics: RouteComputedMetrics) => {
@@ -1068,11 +1263,13 @@ export default function App() {
     (
       target: 'pickup' | 'destination',
       coords: LatLngPoint,
-      label: string
+      label: string,
+      countryCode?: string
     ) => {
       if (target === 'pickup') {
         setPickup(label);
         setPickupCoords(coords);
+        if (countryCode) setActiveCountryCode(countryCode);
       } else {
         setDestination(label);
         setDestCoords(coords);
@@ -1089,9 +1286,15 @@ export default function App() {
     const updatedRide: ActiveRide = {
       ...activeRide,
       stage: nextStage,
+      pinVerified: nextStage === 'in-progress' ? true : activeRide.pinVerified,
     };
     setLiveRideTelemetry(null);
     setActiveRide(updatedRide);
+    void platformApi.advanceRideStage(
+      activeRide.id,
+      nextStage,
+      nextStage === 'in-progress' ? activeRide.pinCode : undefined
+    );
     if (nextStage !== activeRide.stage) {
       notifyRideStatus(nextStage, updatedRide);
     }
@@ -1124,6 +1327,7 @@ export default function App() {
   const handleRateAndFinish = (rating: number) => {
     if (!activeRide) return;
     const completedRide = activeRide;
+    void platformApi.rateRide(completedRide.id, rating);
     const entry = buildHistoryEntryFromActiveRide(
       completedRide,
       lang,
@@ -1134,7 +1338,19 @@ export default function App() {
         riderName: profile.name,
       }
     );
-    setHistory((prev) => [entry, ...prev]);
+    setHistory((prev) => [
+      {
+        ...entry,
+        code: completedRide.code,
+        countryCode: completedRide.countryCode || completedRide.estimate.countryCode,
+        distanceUnit: completedRide.estimate.distanceUnit,
+        taxAmount: completedRide.estimate.taxAmount,
+        createdAtUtc: completedRide.createdAtUtc || new Date().toISOString(),
+        vehicleModel: completedRide.vehicleModel,
+        vehiclePlate: completedRide.vehiclePlate,
+      },
+      ...prev,
+    ]);
     setProfile((prev) => ({
       ...prev,
       walletBalance: applyWalletRidePayment(
@@ -1151,6 +1367,7 @@ export default function App() {
   const handleCancelRide = (redirectScreen: AppScreen = 'home') => {
     if (!activeRide) return;
     const cancelledRide = activeRide;
+    void platformApi.cancelRide(cancelledRide.id);
     const entry = buildHistoryEntryFromActiveRide(
       cancelledRide,
       lang,
@@ -1864,18 +2081,38 @@ export default function App() {
       );
     }
 
-    // Isolated Full-Screen Dark Slate/Zinc RTL Admin Dashboard (/admin/dashboard)
-    if (adminView === 'dashboard') {
-      return (
+    // Unified Single Admin Portal (/admin/dashboard)
+    const unifiedAdminContent = (
+      <>
         <AdminDashboard
           session={activeValidSession}
+          lang={lang}
           activeRide={activeRide}
           history={history}
           captains={captains}
           riders={riders}
+          profile={profile}
           pricing={pricing}
           surgeMultiplier={globalControl.surgeMultiplier}
           riderProfileName={profile.name}
+          globalControl={globalControl}
+          promoCodes={promoCodes}
+          departments={departments}
+          auditLogs={auditLogs}
+          safetyWsConnected={adminSafetyAudio.wsConnected}
+          safetySessions={adminSafetyAudio.sessions}
+          safetyLogs={adminSafetyAudio.logs}
+          listeningRideId={adminSafetyAudio.listeningRideId}
+          receivedAudioChunks={adminSafetyAudio.receivedChunks}
+          adminSupportChat={adminSupportChat}
+          syncingFirestoreRiders={syncingFirestoreRiders}
+          firestoreSyncCount={firestoreSyncCount}
+          firestoreSyncError={firestoreSyncError}
+          hasMoreFirestoreRiders={hasMoreFirestoreRiders}
+          onSyncFirestoreRiders={() => void handleSyncFirestoreRiders(false)}
+          onLoadMoreFirestoreRiders={() => void handleSyncFirestoreRiders(true)}
+          onRateRiderOnRide={handleRateRiderOnRide}
+          onAddDirectRiderRating={handleAddDirectRiderRating}
           onToggleCaptainStatus={(id) => {
             handleToggleCaptainStatus(id);
             logAdminAction(
@@ -1898,38 +2135,14 @@ export default function App() {
               'success'
             );
           }}
-          onOpenEnterprisePortal={handleOpenEnterpriseAdmin}
-          onExitToRiderApp={() => exitToRiderApp('home')}
-          onLogout={handleAdminLogout}
-        />
-      );
-    }
-
-    const adminPortalContent = (
-      <>
-        <AdminPortalShell
-          lang={lang}
-          metrics={adminMetrics}
-          departments={departments}
-          globalControl={globalControl}
-          promoCodes={promoCodes}
-          auditLogs={auditLogs}
-          captains={captains}
-          pricing={pricing}
-          history={history}
-          activeRide={activeRide}
-          tickets={tickets}
-          profile={profile}
-          markerConfig={markerConfig}
-          safetyWsConnected={adminSafetyAudio.wsConnected}
-          safetySessions={adminSafetyAudio.sessions}
-          safetyLogs={adminSafetyAudio.logs}
-          listeningRideId={adminSafetyAudio.listeningRideId}
-          receivedAudioChunks={adminSafetyAudio.receivedChunks}
-          bannerMessage={bannerMessage}
-          onDismissBanner={() => setBannerMessage(null)}
-          onToggleLanguage={handleToggleLanguage}
-          onExitToRiderApp={exitToRiderApp}
+          onSaveGlobalControl={handleSaveGlobalControl}
+          onAddPromoCode={handleAddPromoCode}
+          onTogglePromoCode={handleTogglePromoCode}
+          onDeletePromoCode={handleDeletePromoCode}
+          onClearAuditLogs={() => setAuditLogs([])}
+          onToggleListenAudio={handleToggleListenAudio}
+          onSendSafetyAlert={handleSendSafetyAlert}
+          onResolveSafetySos={handleResolveSafetySos}
           onCreateDepartment={handleCreateDepartment}
           onUpdateDepartment={handleUpdateDepartment}
           onDeleteDepartment={handleDeleteDepartment}
@@ -1945,80 +2158,8 @@ export default function App() {
           onAddDepartmentTask={handleAddDepartmentTask}
           onToggleDepartmentTask={handleToggleDepartmentTask}
           onDeleteDepartmentTask={handleDeleteDepartmentTask}
-          onSaveGlobalControl={handleSaveGlobalControl}
-          onAddPromoCode={handleAddPromoCode}
-          onTogglePromoCode={handleTogglePromoCode}
-          onDeletePromoCode={handleDeletePromoCode}
-          onClearAuditLogs={() => setAuditLogs([])}
-          onAddCaptain={(n, v, p) => {
-            handleAddCaptain(n, v, p);
-            logAdminAction(
-              isAr ? 'العمليات والأسطول' : 'Fleet & Ops',
-              `إضافة كابتن جديد: ${n} (${p})`,
-              `Added captain: ${n} (${p})`,
-              'success'
-            );
-          }}
-          onEditCaptain={handleEditCaptain}
-          onDeleteCaptain={handleDeleteCaptain}
-          onToggleCaptainStatus={handleToggleCaptainStatus}
-          onSavePricing={(next) => {
-            setPricing(next);
-            logAdminAction(
-              isAr ? 'المالية والتسعير' : 'Finance & Pricing',
-              `تعديل قواعد التعريفة (بداية ${next.baseFare} ج.م / ${next.perKmRate} ج.م لكل كم)`,
-              `Updated pricing rules (Base ${next.baseFare} EGP / ${next.perKmRate} per km)`,
-              'info'
-            );
-            showBanner(
-              isAr ? 'تم تحديث تعريفة الرحلات.' : 'Fare pricing rules updated.'
-            );
-          }}
-          onAdminCompleteActiveRide={handleAdminForceComplete}
-          onAdminCancelActiveRide={() => handleCancelRide('home')}
-          onEditActiveRide={handleEditActiveRide}
-          onDiscardActiveRide={handleDiscardActiveRide}
-          onEditRideHistory={handleEditRideHistory}
-          onDeleteRideHistory={handleDeleteRideHistory}
-          onToggleTicketStatus={handleToggleTicketStatus}
-          onEditTicket={handleEditTicket}
-          onDeleteTicket={handleDeleteTicket}
-          onAdminUpdateProfile={handleAdminUpdateProfile}
-          onSaveMarkerConfig={(next) => {
-            setMarkerConfig(sanitizeVehicleMarkerConfig(next));
-            logAdminAction(
-              isAr ? 'إدارة الخريطة' : 'Map Operations',
-              'تحديث أيقونات المركبات على خريطة Google Maps',
-              'Updated Google Maps vehicle marker icons',
-              'info'
-            );
-            showBanner(
-              isAr
-                ? 'تم تحديث أيقونات المركبات على خريطة Google Maps.'
-                : 'Google Maps vehicle markers updated.'
-            );
-          }}
-          onToggleListenAudio={handleToggleListenAudio}
-          onSendSafetyAlert={handleSendSafetyAlert}
-          onResolveSafetySos={handleResolveSafetySos}
-          onResetAllData={handleResetDemoData}
-          riders={riders}
-          syncingFirestoreRiders={syncingFirestoreRiders}
-          firestoreSyncCount={firestoreSyncCount}
-          firestoreSyncError={firestoreSyncError}
-          hasMoreFirestoreRiders={hasMoreFirestoreRiders}
-          onSyncFirestoreRiders={() => void handleSyncFirestoreRiders(false)}
-          onLoadMoreFirestoreRiders={() => void handleSyncFirestoreRiders(true)}
-          onRateRiderOnRide={handleRateRiderOnRide}
-          onAddDirectRiderRating={handleAddDirectRiderRating}
-          initialSection={initialAdminSection}
-          followUps={followUps}
-          onAddFollowUp={handleAddFollowUp}
-          onCycleFollowUpStatus={handleCycleFollowUpStatus}
-          onDeleteFollowUp={handleDeleteFollowUp}
-          companyInfo={companyInfo}
-          onSaveCompanyInfo={handleSaveCompanyInfo}
-          adminSupportChat={adminSupportChat}
+          onExitToRiderApp={() => exitToRiderApp('home')}
+          onLogout={handleAdminLogout}
         />
         <ToastContainer
           toasts={toasts}
@@ -2034,17 +2175,16 @@ export default function App() {
       return (
         <APIProvider
           apiKey={GOOGLE_MAPS_API_KEY}
-          language="ar"
-          region="EG"
+          language={lang}
           libraries={MAPS_LIBRARIES}
           onError={() => setMapsAuthFailed(true)}
         >
-          {adminPortalContent}
+          {unifiedAdminContent}
         </APIProvider>
       );
     }
 
-    return adminPortalContent;
+    return unifiedAdminContent;
   }
 
   if (globalControl.maintenanceMode) {
@@ -2085,7 +2225,7 @@ export default function App() {
               className="flex-1 min-h-[46px] px-4 rounded-xl bg-[#F5820D] hover:bg-[#E07308] text-[#072E33] font-extrabold text-sm inline-flex items-center justify-center gap-2"
             >
               <ShieldCheck className="w-4 h-4" />
-              <span>{isAr ? 'الدخول إلى نظام الإدارة المستقل' : 'Open Admin System'}</span>
+              <span>{isAr ? 'دخول المشرفين (الإدارة)' : 'Admin Sign-In'}</span>
             </button>
           </div>
         </div>
@@ -2097,7 +2237,7 @@ export default function App() {
     return (
       <SplashScreen
         onSelectLanguage={handleSelectSplashLanguage}
-        onOpenAdminPortal={openAdminPortal}
+        onOpenAdminPortal={canAccessAdmin ? openAdminPortal : undefined}
       />
     );
   }
@@ -2111,7 +2251,7 @@ export default function App() {
         onAuthenticated={handleAuthenticated}
         onContinueAsGuest={() => setScreen('home')}
         onBackToSplash={() => setScreen('splash')}
-        onOpenAdminPortal={openAdminPortal}
+        onOpenAdminPortal={canAccessAdmin ? openAdminPortal : undefined}
       />
     );
   }
@@ -2121,7 +2261,6 @@ export default function App() {
     screen === 'active-ride' ||
     screen === 'captain-hub' ||
     activeRide !== null;
-  const isAdminScreen = screen === 'admin';
   const needsEmailVerification = Boolean(
     firebaseUser && !canWriteVerifiedProfile(firebaseUser)
   );
@@ -2196,15 +2335,16 @@ export default function App() {
         mobileOpen={mobileMenuOpen}
         hasActiveRide={activeRide !== null}
         isAuthenticated={firebaseUser !== null}
+        canAccessAdmin={canAccessAdmin}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onNavigate={(next) => {
           if (next === 'admin') {
-            openAdminPortal();
+            if (canAccessAdmin) openAdminPortal();
           } else {
             setScreen(next);
           }
         }}
-        onOpenAdminPortal={openAdminPortal}
+        onOpenAdminPortal={canAccessAdmin ? openAdminPortal : undefined}
         onToggleLanguage={handleToggleLanguage}
         onOpenAuth={(nextMode) => {
           setAuthInitialMode(nextMode);
@@ -2283,74 +2423,7 @@ export default function App() {
               companyInfo={companyInfo}
               mode="public"
               onContactSupport={() => setScreen('support')}
-              onOpenAdminEditor={() => {
-                setBannerMessage(null);
-                setPortal('admin');
-                setInitialAdminSection('company-info');
-                if (typeof window !== 'undefined') {
-                  window.history.pushState({}, '', '/admin/company');
-                }
-              }}
-            />
-          ) : isAdminScreen ? (
-            <AdminView
-              lang={lang}
-              metrics={adminMetrics}
-              captains={captains}
-              pricing={pricing}
-              history={history}
-              activeRide={activeRide}
-              tickets={tickets}
-              profile={profile}
-              onAddCaptain={handleAddCaptain}
-              onEditCaptain={handleEditCaptain}
-              onDeleteCaptain={handleDeleteCaptain}
-              onToggleCaptainStatus={handleToggleCaptainStatus}
-              onSavePricing={(next) => {
-                setPricing(next);
-                showBanner(
-                  isAr ? 'تم تحديث تعريفة الرحلات.' : 'Fare pricing rules updated.'
-                );
-              }}
-              onAdminCompleteActiveRide={handleAdminForceComplete}
-              onAdminCancelActiveRide={() => handleCancelRide('admin')}
-              onEditActiveRide={handleEditActiveRide}
-              onDiscardActiveRide={handleDiscardActiveRide}
-              onEditRideHistory={handleEditRideHistory}
-              onDeleteRideHistory={handleDeleteRideHistory}
-              onToggleTicketStatus={handleToggleTicketStatus}
-              onEditTicket={handleEditTicket}
-              onDeleteTicket={handleDeleteTicket}
-              onAdminUpdateProfile={handleAdminUpdateProfile}
-              onResetDemoData={handleResetDemoData}
-              safetyWsConnected={adminSafetyAudio.wsConnected}
-              safetySessions={adminSafetyAudio.sessions}
-              safetyLogs={adminSafetyAudio.logs}
-              listeningRideId={adminSafetyAudio.listeningRideId}
-              receivedAudioChunks={adminSafetyAudio.receivedChunks}
-              onToggleListenAudio={handleToggleListenAudio}
-              onSendSafetyAlert={handleSendSafetyAlert}
-              onResolveSafetySos={handleResolveSafetySos}
-              markerConfig={markerConfig}
-              onSaveMarkerConfig={(next) => {
-                setMarkerConfig(sanitizeVehicleMarkerConfig(next));
-                showBanner(
-                  isAr
-                    ? 'تم تحديث أيقونات المركبات على خريطة Google Maps.'
-                    : 'Google Maps vehicle markers updated.'
-                );
-              }}
-              onPreviewMap={() => setScreen('new-ride')}
-              riders={riders}
-              syncingFirestoreRiders={syncingFirestoreRiders}
-              firestoreSyncCount={firestoreSyncCount}
-              firestoreSyncError={firestoreSyncError}
-              hasMoreFirestoreRiders={hasMoreFirestoreRiders}
-              onSyncFirestoreRiders={() => void handleSyncFirestoreRiders(false)}
-              onLoadMoreFirestoreRiders={() => void handleSyncFirestoreRiders(true)}
-              onRateRiderOnRide={handleRateRiderOnRide}
-              onAddDirectRiderRating={handleAddDirectRiderRating}
-              adminSupportChat={adminSupportChat}
+              onOpenAdminEditor={canAccessAdmin ? openAdminPortal : undefined}
             />
           ) : (
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
@@ -2432,12 +2505,26 @@ export default function App() {
                     tier={tier}
                     paymentMethod={profile.preferredPayment}
                     estimate={estimate}
+                    activeCountryCode={activeCountryCode}
+                    locationBiasCenter={
+                      userGeo && userGeo.source !== 'global-fallback'
+                        ? { lat: userGeo.lat, lng: userGeo.lng }
+                        : null
+                    }
+                    availableGateways={availableGateways}
                     pickMode={liveMapsReady ? pickMode : null}
                     hasMapsApiKey={liveMapsReady}
                     globalControl={globalControl}
                     promoCodeInput={promoCodeInput}
                     promoDiscountAmount={promoResult.discountAmount}
                     appliedPromoCode={promoResult.matchedPromo?.code ?? null}
+                    onChangeCountryCode={(code) => {
+                      setActiveCountryCode(code);
+                      const c = findCountryByCode(code);
+                      if (c) {
+                        setPickupCoords(c.defaultCenter);
+                      }
+                    }}
                     onChangePromoCode={setPromoCodeInput}
                     onChangePickup={(val) => {
                       setPickup(val);
@@ -2449,15 +2536,19 @@ export default function App() {
                       setDestCoords(undefined);
                       setLiveRouteMetrics(null);
                     }}
-                    onSelectPickupPlace={(address, coords) => {
+                    onSelectPickupPlace={(address, coords, countryCode) => {
                       setPickup(address);
                       setPickupCoords(coords);
+                      if (countryCode) setActiveCountryCode(countryCode);
                       setLiveRouteMetrics(null);
                       setPickMode(null);
                     }}
-                    onSelectDestinationPlace={(address, coords) => {
+                    onSelectDestinationPlace={(address, coords, countryCode) => {
                       setDestination(address);
                       setDestCoords(coords);
+                      if (countryCode && activeCountryCode === 'GLOBAL') {
+                        setActiveCountryCode(countryCode);
+                      }
                       setLiveRouteMetrics(null);
                       setPickMode(null);
                     }}
@@ -2485,12 +2576,14 @@ export default function App() {
                   <ActiveRideView
                     lang={lang}
                     ride={activeRide}
+                    riderName={profile.name}
                     liveTelemetry={liveRideTelemetry}
                     safetyAudio={safetyAudio}
                     onToggleAudioMute={handleToggleAudioMute}
                     onRetryMicrophone={handleRetryMicrophone}
                     onTriggerSos={handleTriggerSos}
                     onAdvanceStage={handleAdvanceRideStage}
+                    onVerifyPin={handleVerifyRidePin}
                     onRateAndFinish={handleRateAndFinish}
                     onCancelRide={() => handleCancelRide('home')}
                   />
@@ -2548,8 +2641,8 @@ export default function App() {
                       }
                       showBanner(
                         isAr
-                          ? `تم شحن ${amt} ج.م في محفظة توصيلة`
-                          : `Added ${amt} EGP to Tawseela Wallet`
+                          ? `تم شحن ${formatCurrency(amt, activeCountryConfig?.currency ?? 'USD', lang)} في محفظة توصيلة`
+                          : `Added ${formatCurrency(amt, activeCountryConfig?.currency ?? 'USD', lang)} to Tawseela Wallet`
                       );
                     }}
                   />
@@ -2569,6 +2662,8 @@ export default function App() {
                     tickets={tickets}
                     supportChat={supportChat}
                     supportPhone={globalControl.supportPhone}
+                    userRole={profile.role}
+                    activeRideId={activeRide?.id}
                     onSubmitTicket={(topic, message) => {
                       setTickets((prev) => [
                         {
@@ -2620,6 +2715,12 @@ export default function App() {
                           : undefined
                         : destCoords
                     }
+                    userCenter={
+                      userGeo && userGeo.source !== 'global-fallback'
+                        ? { lat: userGeo.lat, lng: userGeo.lng }
+                        : findCountryByCode(activeCountryCode)?.defaultCenter ?? null
+                    }
+                    userZoom={userGeo?.zoom}
                     hasActiveRoute={showRouteOnMap}
                     stage={
                       activeRide?.stage ??
@@ -2648,7 +2749,9 @@ export default function App() {
         {/* Compact Mobile Bottom Navigation (<= 56px + safe-area-inset-bottom) */}
         <nav
           aria-label={isAr ? 'التنقل السفلي' : 'Mobile Navigation'}
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 min-h-14 safe-bottom bg-white/95 backdrop-blur-md border-t border-[#DCE5E3] grid grid-cols-5"
+          className={`lg:hidden fixed bottom-0 inset-x-0 z-30 min-h-14 safe-bottom bg-white/95 backdrop-blur-md border-t border-[#DCE5E3] grid ${
+            canAccessAdmin ? 'grid-cols-5' : 'grid-cols-4'
+          }`}
         >
           {(
             [
@@ -2668,11 +2771,15 @@ export default function App() {
                 label: isAr ? 'حسابي' : 'Profile',
                 icon: User,
               },
-              {
-                id: 'admin' as const,
-                label: isAr ? 'الإدارة' : 'Admin',
-                icon: ShieldCheck,
-              },
+              ...(canAccessAdmin
+                ? [
+                    {
+                      id: 'admin' as const,
+                      label: isAr ? 'الإدارة' : 'Admin',
+                      icon: ShieldCheck,
+                    },
+                  ]
+                : []),
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -2731,8 +2838,7 @@ export default function App() {
     return (
       <APIProvider
         apiKey={GOOGLE_MAPS_API_KEY}
-        language="ar"
-        region="EG"
+        language={lang}
         libraries={MAPS_LIBRARIES}
         onError={() => setMapsAuthFailed(true)}
       >

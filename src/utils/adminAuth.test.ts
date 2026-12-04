@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   ADMIN_SESSION_STORAGE_KEY,
+  BOOTSTRAP_ADMIN_EMAIL,
   DEMO_ADMIN_ACCESS_CODE,
   DEMO_ADMIN_EMAIL,
   buildAdminLiveRideRows,
@@ -10,6 +13,7 @@ import {
   computeAdminDashboardKpis,
   filterAdminRides,
   formatKwd,
+  isAdminAuthorizedUser,
   isValidAdminSession,
   persistAdminSession,
   readAdminSession,
@@ -136,4 +140,51 @@ test('dashboard KPIs, KWD formatting, live ride filtering, and pricing validatio
     validateAdminPricingForm({ baseFareKwd: 1.0, perKmRateKwd: 0.25, surgeMultiplier: 5.5 }).valid,
     false
   );
+});
+
+test('unified admin portal merges /admin/enterprise & /sysadmin and restricts access to admin users', () => {
+  // Enterprise & sysadmin legacy routes unify to /admin/dashboard when authenticated
+  const unifiedEnterprise = resolveAdminRouteGuard('/admin/enterprise', '', true);
+  assert.equal(unifiedEnterprise.isAdminPortal, true);
+  assert.equal(unifiedEnterprise.view, 'dashboard');
+  assert.equal(unifiedEnterprise.canonicalPath, '/admin/dashboard');
+
+  const unifiedSysadmin = resolveAdminRouteGuard('/sysadmin', '', true);
+  assert.equal(unifiedSysadmin.isAdminPortal, true);
+  assert.equal(unifiedSysadmin.view, 'dashboard');
+  assert.equal(unifiedSysadmin.canonicalPath, '/admin/dashboard');
+
+  // Regular rider / captain without admin session or bootstrap email is denied UI entry
+  assert.equal(isAdminAuthorizedUser(null, null), false);
+  assert.equal(
+    isAdminAuthorizedUser(null, { email: 'rider@example.com', emailVerified: true }),
+    false
+  );
+  assert.equal(
+    isAdminAuthorizedUser(null, { email: BOOTSTRAP_ADMIN_EMAIL, emailVerified: false }),
+    false
+  );
+
+  // Verified bootstrap admin or valid RBAC session is authorized
+  assert.equal(
+    isAdminAuthorizedUser(null, { email: BOOTSTRAP_ADMIN_EMAIL, emailVerified: true }),
+    true
+  );
+  const authRes = verifyAdminCredentials(DEMO_ADMIN_EMAIL, DEMO_ADMIN_ACCESS_CODE);
+  assert.equal(isAdminAuthorizedUser(authRes.session ?? null, null), true);
+
+  // Static regression check: standalone separate admin button & portal switch are removed
+  const appSidebarSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../components/app/AppSidebar.tsx'),
+    'utf8'
+  );
+  assert.equal(appSidebarSrc.includes('نظام الإدارة المستقل'), false);
+  assert.equal(appSidebarSrc.includes('open-standalone-admin-btn'), false);
+
+  const adminSidebarSrc = fs.readFileSync(
+    path.resolve(import.meta.dirname, '../components/admin/AdminSidebar.tsx'),
+    'utf8'
+  );
+  assert.equal(adminSidebarSrc.includes('admin-open-enterprise-btn'), false);
+  assert.equal(adminSidebarSrc.includes('نظام الإدارة المستقل'), false);
 });

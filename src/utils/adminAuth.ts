@@ -25,18 +25,35 @@ export interface AdminAuthSession {
   token?: string;
 }
 
-export type AdminPortalView = 'login' | 'dashboard' | 'enterprise';
+export const BOOTSTRAP_ADMIN_EMAIL = 'eslam.madany91@gmail.com';
+
+export type AdminPortalView = 'login' | 'dashboard';
 
 export type AdminDashboardTab =
-  | 'overview'
-  | 'rides'
-  | 'users'
-  | 'pricing'
-  | 'fleet'
-  | 'payments'
-  | 'promos'
-  | 'disputes'
-  | 'notifications';
+  | 'live-ops'
+  | 'drivers-kyc'
+  | 'riders-trips'
+  | 'pricing-zones'
+  | 'safety-support';
+
+/**
+ * Determines whether the currently active user is authorized to see and open
+ * the unified Admin entry point (matches Firestore `isBootstrapAdmin()` + RBAC admin session).
+ */
+export function isAdminAuthorizedUser(
+  adminSession: AdminAuthSession | null | undefined,
+  firebaseUser?: { email?: string | null; emailVerified?: boolean } | null
+): boolean {
+  if (adminSession && isValidAdminSession(adminSession)) return true;
+  if (
+    firebaseUser?.emailVerified &&
+    typeof firebaseUser.email === 'string' &&
+    firebaseUser.email.trim().toLowerCase() === BOOTSTRAP_ADMIN_EMAIL
+  ) {
+    return true;
+  }
+  return false;
+}
 
 export type AdminRideStatusFilter = 'all' | 'in-progress' | 'completed' | 'cancelled';
 
@@ -292,23 +309,7 @@ export function resolveAdminRouteGuard(
     };
   }
 
-  if (
-    cleanPath === '/sysadmin' ||
-    cleanPath.startsWith('/sysadmin/') ||
-    cleanPath === '/admin/enterprise' ||
-    cleanPath === '/admin/permissions' ||
-    cleanPath === '/admin/monitor' ||
-    cleanPath === '/admin/live-chat' ||
-    cleanPath === '/admin/company' ||
-    portalParam === 'sysadmin'
-  ) {
-    return {
-      isAdminPortal: true,
-      view: 'enterprise',
-      canonicalPath: cleanPath === '/admin' ? '/admin/enterprise' : cleanPath,
-    };
-  }
-
+  // Unified Admin Portal: all authenticated /admin/* and /sysadmin/* paths resolve to ONE dashboard
   return {
     isAdminPortal: true,
     view: 'dashboard',

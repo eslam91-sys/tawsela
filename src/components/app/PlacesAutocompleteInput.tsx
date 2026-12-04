@@ -3,6 +3,12 @@ import { useMapsLibrary } from '@vis.gl/react-google-maps';
 import { Crosshair, Loader2, MapPin } from 'lucide-react';
 import type { StudioLanguage } from '../../types/tawseela.ts';
 import type { LatLngPoint } from '../../utils/tawseela.ts';
+import {
+  buildDynamicLocationBias,
+  extractCountryCodeFromAddressComponents,
+  type AddressComponentLike,
+} from '../../utils/geolocation.ts';
+import { inferCountryCodeFromCoords } from '../../utils/countries.ts';
 
 interface PlacesAutocompleteInputProps {
   id: string;
@@ -13,8 +19,9 @@ interface PlacesAutocompleteInputProps {
   icon: React.ReactNode;
   isPickingOnMap?: boolean;
   showGpsButton?: boolean;
+  locationBiasCenter?: LatLngPoint | null;
   onChangeText: (value: string) => void;
-  onSelectPlace: (address: string, coords?: LatLngPoint) => void;
+  onSelectPlace: (address: string, coords?: LatLngPoint, countryCode?: string) => void;
   onTogglePickOnMap?: () => void;
 }
 
@@ -27,12 +34,14 @@ export const PlacesAutocompleteInput: React.FC<PlacesAutocompleteInputProps> = (
   icon,
   isPickingOnMap = false,
   showGpsButton = false,
+  locationBiasCenter = null,
   onChangeText,
   onSelectPlace,
   onTogglePickOnMap,
 }) => {
   const isAr = lang === 'ar';
   const placesLib = useMapsLibrary('places');
+  const geocodingLib = useMapsLibrary('geocoding');
 
   const sessionTokenRef =
     useRef<google.maps.places.AutocompleteSessionToken | null>(null);
@@ -84,10 +93,12 @@ export const PlacesAutocompleteInput: React.FC<PlacesAutocompleteInputProps> = (
       }
 
       setIsLoading(true);
+      const dynamicBias = buildDynamicLocationBias(locationBiasCenter, 50_000);
       AutocompleteSuggestion.fetchAutocompleteSuggestions({
         input: trimmed,
         sessionToken: sessionTokenRef.current,
-        includedRegionCodes: ['eg'],
+        // Global search: ZERO country restrictions; only soft locationBias near user's live GPS/IP
+        ...(dynamicBias ? { locationBias: dynamicBias } : {}),
         language: isAr ? 'ar' : 'en',
       })
         .then((res) => {
@@ -106,7 +117,7 @@ export const PlacesAutocompleteInput: React.FC<PlacesAutocompleteInputProps> = (
     }, 280);
 
     return () => window.clearTimeout(timer);
-  }, [placesLib, value, isAr]);
+  }, [placesLib, value, isAr, locationBiasCenter]);
 
   const handleChooseSuggestion = async (
     suggestion: google.maps.places.AutocompleteSuggestion
@@ -119,7 +130,7 @@ export const PlacesAutocompleteInput: React.FC<PlacesAutocompleteInputProps> = (
     try {
       const place = suggestion.placePrediction.toPlace();
       await place.fetchFields({
-        fields: ['location', 'displayName', 'formattedAddress'],
+        fields: ['location', 'displayName', 'formattedAddress', 'addressComponents'],
       });
 
       const resolvedText =
@@ -131,7 +142,13 @@ export const PlacesAutocompleteInput: React.FC<PlacesAutocompleteInputProps> = (
         ? { lat: place.location.lat(), lng: place.location.lng() }
         : undefined;
 
-      onSelectPlace(resolvedText, coords);
+      const countryCode =
+        extractCountryCodeFromAddressComponents(
+          (place as unknown as { addressComponents?: AddressComponentLike[] })
+            .addressComponents
+        ) ?? (coords ? inferCountryCodeFromCoords(coords) : undefined);
+
+      onSelectPlace(resolvedText, coords, countryCode);
     } catch (err: unknown) {
       if (import.meta.env.DEV) {
         console.warn('Place details fetch failed:', err);
@@ -155,7 +172,31 @@ export const PlacesAutocompleteInput: React.FC<PlacesAutocompleteInputProps> = (
           ? `موقعي الحالي (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})`
           : `Current GPS (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})`;
 
-        if (placesLib?.Place?.searchNearby) {
+        let resolvedViaGeocoder = false;
+        let resolvedCountryCode: string | undefined;
+        if (geocodingLib?.Geocoder) {
+          try {
+            const geocoder = new geocodingLib.Geocoder();
+            const geoRes = await geocoder.geocode({
+              location: coords,
+              language: isAr ? 'ar' : 'en',
+            });
+            const topResult = geoRes?.results?.[0];
+            if (topResult?.formatted_address) {
+              label = topResult.formatted_address;
+              resolvedViaGeocoder = true;
+            }
+            resolvedCountryCode = extractCountryCodeFromAddressComponents(
+              topResult?.address_components as AddressComponentLike[] | undefined
+            );
+          } catch (err: unknown) {
+            if (import.meta.env.DEV) {
+              console.warn('Reverse geocoding failed:', err);
+            }
+          }
+        }
+
+        if (!resolvedViaGeocoder && placesLib?.Place?.searchNearby) {
           try {
             const { places } = await placesLib.Place.searchNearby({
               fields: ['displayName', 'formattedAddress'],
@@ -177,7 +218,11 @@ export const PlacesAutocompleteInput: React.FC<PlacesAutocompleteInputProps> = (
         }
 
         shouldFetchRef.current = false;
-        onSelectPlace(label, coords);
+        onSelectPlace(
+          label,
+          coords,
+          resolvedCountryCode ?? inferCountryCodeFromCoords(coords)
+        );
         setIsLocating(false);
         setIsOpen(false);
       },

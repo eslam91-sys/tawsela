@@ -2325,7 +2325,7 @@ export const INITIAL_ADMIN_AUDIT_LOGS: AdminAuditEntry[] = [
     timestamp: '09:00',
     actor: 'مدير النظام الرئيسي',
     departmentLabel: 'إدارة الأسطول والكباتن',
-    actionAr: 'تهيئة نظام الإدارة المستقل وربط جميع وحدات التحكم',
+    actionAr: 'تهيئة لوحة الإدارة الموحدة وربط جميع وحدات التحكم',
     actionEn: 'Initialized standalone Admin Portal and connected all control modules',
     severity: 'success',
   },

@@ -108,6 +108,57 @@ test('Department Employees collection enforces System Administrator full CRUD au
   assert.ok(rulesText.includes('allow delete: if isVerifiedUser() && isValidId(employeeId) && isAdmin();'));
 });
 
+test('Rides collection isolates rider/captain/admin and prevents client-side fare or status tampering', () => {
+  assert.ok(blueprint.entities.RideRecord);
+  assert.ok(rulesText.includes('match /rides/{rideId}'));
+  assert.ok(rulesText.includes('isValidRideRecord('));
+  // Only rider, assigned captain, or admin may get a ride
+  assert.ok(rulesText.includes('existing().riderUid == request.auth.uid'));
+  assert.ok(rulesText.includes('existing().captainUid == request.auth.uid'));
+  // Fare, distance, surge, status, and PIN verification are locked against client mutation
+  assert.ok(rulesText.includes('incoming().status == existing().status'));
+  assert.ok(rulesText.includes('incoming().fareAmount == existing().fareAmount'));
+  assert.ok(rulesText.includes('incoming().distanceKm == existing().distanceKm'));
+  assert.ok(rulesText.includes('incoming().surgeMultiplier == existing().surgeMultiplier'));
+  assert.ok(rulesText.includes('incoming().pinVerified == existing().pinVerified'));
+  assert.ok(rulesText.includes("affectedKeys().hasOnly(['riderRating', 'updatedAt'])"));
+});
+
+test('KYC Submissions, Pricing Config, and SOS Alerts enforce strict role isolation and admin-only approvals', () => {
+  assert.ok(blueprint.entities.CaptainKycSubmission);
+  assert.ok(blueprint.entities.PricingConfigRecord);
+  assert.ok(blueprint.entities.SosAlertRecord);
+
+  // KYC rules: captain creates pending only, admin approves/rejects
+  assert.ok(rulesText.includes('match /kyc_submissions/{captainId}'));
+  assert.ok(rulesText.includes('isValidCaptainKyc('));
+  assert.ok(rulesText.includes("incoming().status == 'pending'"));
+  assert.ok(rulesText.includes("existing().status == 'rejected'"));
+
+  // Pricing rules: admin-only writes
+  assert.ok(rulesText.includes('match /pricing_config/{configId}'));
+  assert.ok(rulesText.includes('isValidPricingConfig('));
+
+  // SOS alerts: participant creates open, admin resolves
+  assert.ok(rulesText.includes('match /sos_alerts/{alertId}'));
+  assert.ok(rulesText.includes('isValidSosAlert('));
+  assert.ok(rulesText.includes("incoming().reporterUid == request.auth.uid"));
+  assert.ok(rulesText.includes("affectedKeys().hasOnly(['status', 'resolvedByUid', 'updatedAt'])"));
+});
+
+test('Global Country Configs and Service Zones enforce ISO 4217 currency, distance units, and admin-only writes', () => {
+  assert.ok(blueprint.entities.CountryConfigRecord);
+  assert.ok(blueprint.entities.ServiceZoneRecord);
+  assert.ok(rulesText.includes('match /country_configs/{countryCode}'));
+  assert.ok(rulesText.includes('match /service_zones/{zoneId}'));
+  assert.ok(rulesText.includes('isValidCountryConfig('));
+  assert.ok(rulesText.includes('isValidServiceZone('));
+  assert.ok(rulesText.includes("data.currency.matches('^[A-Z]{3}$')"));
+  assert.ok(rulesText.includes("data.distanceUnit in ['km', 'mi']"));
+});
+
+
+
 
 
 

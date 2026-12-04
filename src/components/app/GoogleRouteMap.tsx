@@ -22,6 +22,9 @@ import type {
 } from '../../types/tawseela.ts';
 import type { LiveTripTelemetry } from '../../utils/routeSimulation.ts';
 import {
+  interpolateBearingDegrees,
+} from '../../utils/routeSimulation.ts';
+import {
   DEFAULT_VEHICLE_MARKER_CONFIG,
   getCaptainVehicleCategory,
   getVehicleCategoryForTier,
@@ -29,17 +32,49 @@ import {
   resolveVehicleMarkerStyle,
   type LatLngPoint,
 } from '../../utils/tawseela.ts';
+import { resolveSocketEndpointUrl } from '../../services/api.ts';
+import {
+  GLOBAL_DEFAULT_MAP_CENTER,
+  GLOBAL_DEFAULT_MAP_ZOOM,
+  inferCountryCodeFromCoords,
+} from '../../utils/countries.ts';
+import {
+  extractCountryCodeFromAddressComponents,
+  type AddressComponentLike,
+} from '../../utils/geolocation.ts';
 import { InteractiveRouteMap } from './TawseelaArtwork.tsx';
 import { VehicleMapPin } from './VehicleMarkerIcons.tsx';
 
-const CAIRO_CENTER: LatLngPoint = { lat: 30.0444, lng: 31.2357 };
+const GOOGLE_MAPS_MAP_ID =
+  (import.meta.env.VITE_GOOGLE_MAPS_MAP_ID as string | undefined)?.trim() ||
+  'DEMO_MAP_ID';
 
-const CAIRO_CAPTAIN_OFFSETS: LatLngPoint[] = [
-  { lat: 30.0561, lng: 31.2394 },
-  { lat: 30.0609, lng: 31.2197 },
-  { lat: 30.0285, lng: 31.2612 },
-  { lat: 30.0772, lng: 31.2845 },
-];
+function buildNearbyCaptainOffsets(center: LatLngPoint): LatLngPoint[] {
+  return [
+    { lat: center.lat + 0.011, lng: center.lng + 0.004 },
+    { lat: center.lat + 0.016, lng: center.lng - 0.014 },
+    { lat: center.lat - 0.014, lng: center.lng + 0.022 },
+    { lat: center.lat + 0.024, lng: center.lng + 0.028 },
+  ];
+}
+
+function computeGeoBearing(from: LatLngPoint, to: LatLngPoint): number {
+  if (Math.abs(from.lat - to.lat) < 1e-7 && Math.abs(from.lng - to.lng) < 1e-7) {
+    return 0;
+  }
+  const toRad = (d: number) => (d * Math.PI) / 180;
+  const toDeg = (r: number) => (r * 180) / Math.PI;
+  const lat1 = toRad(from.lat);
+  const lat2 = toRad(to.lat);
+  const dLng = toRad(to.lng - from.lng);
+  const y = Math.sin(dLng) * Math.cos(lat2);
+  const x =
+    Math.cos(lat1) * Math.sin(lat2) -
+    Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+  return Math.round(((toDeg(Math.atan2(y, x)) % 360) + 360) % 360);
+}
+
+const DEFAULT_GLOBAL_CENTER: LatLngPoint = GLOBAL_DEFAULT_MAP_CENTER;
 
 function toLatLngPoint(pt: unknown): LatLngPoint | null {
   if (!pt || typeof pt !== 'object') return null;
@@ -91,6 +126,8 @@ interface GoogleRouteMapProps {
   destination: string;
   pickupCoords?: LatLngPoint;
   destCoords?: LatLngPoint;
+  userCenter?: LatLngPoint | null;
+  userZoom?: number;
   hasActiveRoute: boolean;
   stage?: ActiveRideStage;
   rideId?: string;
@@ -104,7 +141,8 @@ interface GoogleRouteMapProps {
   onPickLocation?: (
     target: 'pickup' | 'destination',
     coords: LatLngPoint,
-    label: string
+    label: string,
+    countryCode?: string
   ) => void;
   onRouteComputed?: (metrics: RouteComputedMetrics) => void;
   onTelemetryChange?: (telemetry: LiveTripTelemetry) => void;
@@ -117,13 +155,14 @@ const CaptainFleetMarker: React.FC<{
   category: VehicleRideCategory;
   markerStyle: VehicleMarkerStyle;
   position: LatLngPoint;
+  bearingDeg?: number;
   isAr: boolean;
   onSelect: (
     id: string,
     category: VehicleRideCategory,
     marker: google.maps.marker.AdvancedMarkerElement
   ) => void;
-}> = ({ captain, category, markerStyle, position, isAr, onSelect }) => {
+}> = ({ captain, category, markerStyle, position, bearingDeg, isAr, onSelect }) => {
   const [markerRef, marker] = useAdvancedMarkerRef();
   const label = isAr ? captain.nameAr : captain.nameEn;
   const catLabel =
@@ -151,6 +190,7 @@ const CaptainFleetMarker: React.FC<{
         style={markerStyle}
         isAr={isAr}
         variant="fleet"
+        bearingDeg={bearingDeg}
         testId={`fleet-marker-${captain.id}`}
       />
     </AdvancedMarker>
@@ -162,8 +202,10 @@ const MapSceneController: React.FC<{
   destination: string;
   pickupCoords?: LatLngPoint;
   destCoords?: LatLngPoint;
+  mapAnchorCenter: LatLngPoint;
   hasActiveRoute: boolean;
   stage?: ActiveRideStage;
+  rideId?: string;
   activeTier: RideTier;
   markerConfig: VehicleMarkerConfig;
   isAr: boolean;
@@ -173,7 +215,8 @@ const MapSceneController: React.FC<{
   onPickLocation?: (
     target: 'pickup' | 'destination',
     coords: LatLngPoint,
-    label: string
+    label: string,
+    countryCode?: string
   ) => void;
   onRouteComputed?: (metrics: RouteComputedMetrics) => void;
   onRouteError: (msg: string | null) => void;
@@ -182,8 +225,10 @@ const MapSceneController: React.FC<{
   destination,
   pickupCoords,
   destCoords,
+  mapAnchorCenter,
   hasActiveRoute,
   stage,
+  rideId,
   activeTier,
   markerConfig,
   isAr,
@@ -198,6 +243,7 @@ const MapSceneController: React.FC<{
   const markerLib = useMapsLibrary('marker');
   const routesLib = useMapsLibrary('routes');
   const placesLib = useMapsLibrary('places');
+  const geocodingLib = useMapsLibrary('geocoding');
 
   const polylinesRef = useRef<google.maps.Polyline[]>([]);
   const trafficLayerRef = useRef<google.maps.TrafficLayer | null>(null);
@@ -205,6 +251,18 @@ const MapSceneController: React.FC<{
   const [routePath, setRoutePath] = useState<LatLngPoint[]>([]);
   const [resolvedPickup, setResolvedPickup] = useState<LatLngPoint | null>(null);
   const [resolvedDest, setResolvedDest] = useState<LatLngPoint | null>(null);
+  const [wsFleetCoords, setWsFleetCoords] = useState<
+    Record<string, { pos: LatLngPoint; bearing: number }>
+  >({});
+  const [wsRideTelemetry, setWsRideTelemetry] = useState<{
+    pos: LatLngPoint;
+    bearing: number;
+  } | null>(null);
+  const [smoothVehicle, setSmoothVehicle] = useState<{
+    pos: LatLngPoint;
+    bearing: number;
+  } | null>(null);
+  const smoothRef = useRef<{ pos: LatLngPoint; bearing: number } | null>(null);
 
   const [pickupMarkerRef, pickupMarker] = useAdvancedMarkerRef();
   const [destMarkerRef, destMarker] = useAdvancedMarkerRef();
@@ -232,7 +290,110 @@ const MapSceneController: React.FC<{
     };
   }, [map, showTraffic]);
 
-  // Handle interactive map click when pickMode is active
+  // Subscribe to real-time WebSocket fleet & active ride telemetry (/ws/fleet)
+  useEffect(() => {
+    if (typeof WebSocket === 'undefined') return;
+    let closed = false;
+    let reconnectTimer: number | null = null;
+    let ws: WebSocket | null = null;
+
+    const connect = () => {
+      if (closed) return;
+      try {
+        ws = new WebSocket(resolveSocketEndpointUrl('/ws/fleet'));
+      } catch {
+        return;
+      }
+
+      ws.onopen = () => {
+        if (rideId && ws?.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'ride:subscribe', rideId }));
+        }
+      };
+
+      ws.onmessage = (event) => {
+        if (closed) return;
+        try {
+          const msg = JSON.parse(String(event.data)) as Record<string, unknown>;
+          if (
+            (msg.type === 'fleet:snapshot' || msg.type === 'fleet:tick') &&
+            Array.isArray(msg.vehicles)
+          ) {
+            const next: Record<string, { pos: LatLngPoint; bearing: number }> = {};
+            for (const v of msg.vehicles as Array<{
+              driverId?: string;
+              lat?: number;
+              lng?: number;
+              headingDeg?: number;
+            }>) {
+              if (
+                v.driverId &&
+                typeof v.lat === 'number' &&
+                typeof v.lng === 'number'
+              ) {
+                next[v.driverId] = {
+                  pos: { lat: v.lat, lng: v.lng },
+                  bearing: Number(v.headingDeg) || 0,
+                };
+              }
+            }
+            setWsFleetCoords(next);
+          } else if (msg.type === 'fleet:update' && msg.vehicle) {
+            const v = msg.vehicle as {
+              driverId?: string;
+              lat?: number;
+              lng?: number;
+              headingDeg?: number;
+            };
+            if (v.driverId && typeof v.lat === 'number' && typeof v.lng === 'number') {
+              setWsFleetCoords((prev) => ({
+                ...prev,
+                [v.driverId!]: {
+                  pos: { lat: v.lat!, lng: v.lng! },
+                  bearing: Number(v.headingDeg) || 0,
+                },
+              }));
+            }
+          } else if (msg.type === 'ride:update' && msg.location) {
+            const loc = msg.location as {
+              rideId?: string;
+              lat?: number;
+              lng?: number;
+              bearing?: number;
+            };
+            if (
+              (!rideId || loc.rideId === rideId) &&
+              typeof loc.lat === 'number' &&
+              typeof loc.lng === 'number'
+            ) {
+              setWsRideTelemetry({
+                pos: { lat: loc.lat, lng: loc.lng },
+                bearing: Number(loc.bearing) || 0,
+              });
+            }
+          }
+        } catch {
+          // Ignore malformed WS frames
+        }
+      };
+
+      ws.onclose = () => {
+        if (closed) return;
+        reconnectTimer = window.setTimeout(connect, 3500);
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+        ws.close();
+      }
+    };
+  }, [rideId]);
+
+  // Handle interactive map click when pickMode is active (bilingual Reverse Geocoding)
   useEffect(() => {
     if (!map || !pickMode || !onPickLocation) return;
 
@@ -245,8 +406,32 @@ const MapSceneController: React.FC<{
           lng: e.latLng.lng(),
         };
         let label = `${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}`;
+        let resolvedViaGeocoder = false;
+        let resolvedCountryCode: string | undefined;
 
-        if (placesLib?.Place?.searchNearby) {
+        if (geocodingLib?.Geocoder) {
+          try {
+            const geocoder = new geocodingLib.Geocoder();
+            const geoRes = await geocoder.geocode({
+              location: coords,
+              language: isAr ? 'ar' : 'en',
+            });
+            const topResult = geoRes.results?.[0];
+            if (topResult?.formatted_address) {
+              label = topResult.formatted_address;
+              resolvedViaGeocoder = true;
+            }
+            resolvedCountryCode = extractCountryCodeFromAddressComponents(
+              topResult?.address_components as AddressComponentLike[] | undefined
+            );
+          } catch (err: unknown) {
+            if (import.meta.env.DEV) {
+              console.warn('Map click reverse geocoding failed:', err);
+            }
+          }
+        }
+
+        if (!resolvedViaGeocoder && placesLib?.Place?.searchNearby) {
           try {
             const { places } = await placesLib.Place.searchNearby({
               fields: ['displayName', 'formattedAddress'],
@@ -267,14 +452,19 @@ const MapSceneController: React.FC<{
           }
         }
 
-        onPickLocation(pickMode, coords, label);
+        onPickLocation(
+          pickMode,
+          coords,
+          label,
+          resolvedCountryCode ?? inferCountryCodeFromCoords(coords)
+        );
       }
     );
 
     return () => {
       google.maps.event.removeListener(listener);
     };
-  }, [map, pickMode, placesLib, onPickLocation]);
+  }, [map, pickMode, geocodingLib, placesLib, isAr, onPickLocation]);
 
   // Compute live route via modern Routes API (Route.computeRoutes)
   useEffect(() => {
@@ -302,8 +492,75 @@ const MapSceneController: React.FC<{
     let cancelled = false;
     onRouteError(null);
 
+    const applyDirectionsFallback = () => {
+      if (typeof google === 'undefined' || !google.maps?.DirectionsService) {
+        onRouteError(
+          isAr
+            ? 'تعذر تحميل بيانات المسار الحية حالياً. يرجى التحقق من اتصال الشبكة أو حصة API.'
+            : 'Unable to load live route data right now. Please check your network or API quota.'
+        );
+        return;
+      }
+      const service = new google.maps.DirectionsService();
+      service.route(
+        {
+          origin: originInput,
+          destination: destInput,
+          travelMode: google.maps.TravelMode.DRIVING,
+        },
+        (result, status) => {
+          if (cancelled) return;
+          if (status !== 'OK' || !result?.routes?.[0]) {
+            onRouteError(
+              isAr
+                ? 'تعذر العثور على مسار قيادة بين النقطتين.'
+                : 'Unable to find a driving route between these locations.'
+            );
+            return;
+          }
+          const route = result.routes[0];
+          const leg = route.legs?.[0];
+          const extractedPath: LatLngPoint[] = (route.overview_path ?? [])
+            .map((pt) => toLatLngPoint(pt))
+            .filter((pt): pt is LatLngPoint => pt !== null);
+
+          if (extractedPath.length > 0) {
+            const polyline = new google.maps.Polyline({
+              path: extractedPath,
+              strokeColor: '#0E6B6D',
+              strokeOpacity: 0.92,
+              strokeWeight: 6,
+              map,
+            });
+            polylinesRef.current = [polyline];
+            setRoutePath(extractedPath);
+            const startPt = pickupCoords ?? extractedPath[0];
+            const endPt = destCoords ?? extractedPath[extractedPath.length - 1];
+            setResolvedPickup(startPt);
+            setResolvedDest(endPt);
+
+            const bounds = new google.maps.LatLngBounds();
+            extractedPath.forEach((pt) => bounds.extend(pt));
+            map.fitBounds(bounds, { top: 56, right: 48, bottom: 96, left: 48 });
+
+            if (onRouteComputed && leg?.distance?.value && leg?.duration?.value) {
+              onRouteComputed({
+                distanceKm: Number((leg.distance.value / 1000).toFixed(1)),
+                durationMinutes: Math.max(3, Math.round(leg.duration.value / 60)),
+                pickupCoords: startPt,
+                destCoords: endPt,
+              });
+            }
+          }
+        }
+      );
+    };
+
     const routeClass = (routesLib as unknown as RoutesLibraryWithStatic).Route;
-    if (!routeClass?.computeRoutes) return;
+    if (!routeClass?.computeRoutes) {
+      applyDirectionsFallback();
+      return;
+    }
 
     routeClass
       .computeRoutes({
@@ -316,11 +573,7 @@ const MapSceneController: React.FC<{
         if (cancelled) return;
         const primaryRoute = res.routes?.[0];
         if (!primaryRoute) {
-          onRouteError(
-            isAr
-              ? 'تعذر العثور على مسار قيادة بين النقطتين.'
-              : 'Unable to find a driving route between these locations.'
-          );
+          applyDirectionsFallback();
           return;
         }
 
@@ -435,13 +688,9 @@ const MapSceneController: React.FC<{
       .catch((err: unknown) => {
         if (cancelled) return;
         if (import.meta.env.DEV) {
-          console.warn('Route computation failed:', err);
+          console.warn('Routes API computeRoutes failed; falling back to DirectionsService:', err);
         }
-        onRouteError(
-          isAr
-            ? 'تعذر تحميل بيانات المسار الحية حالياً. يرجى التحقق من اتصال الشبكة أو حصة API.'
-            : 'Unable to load live route data right now. Please check your network or API quota.'
-        );
+        applyDirectionsFallback();
       });
 
     return () => {
@@ -462,15 +711,70 @@ const MapSceneController: React.FC<{
     onRouteError,
   ]);
 
-  const liveVehiclePosition = useMemo(() => {
+  const targetVehicleState = useMemo(() => {
     if (!hasActiveRoute) return null;
-    return (
+    if (wsRideTelemetry) {
+      return wsRideTelemetry;
+    }
+    const pos =
       interpolateRoutePoint(routePath, stage) ??
       resolvedPickup ??
       pickupCoords ??
-      CAIRO_CENTER
-    );
-  }, [hasActiveRoute, routePath, stage, resolvedPickup, pickupCoords]);
+      mapAnchorCenter;
+    const bearing =
+      routePath.length >= 2
+        ? computeGeoBearing(
+            routePath[Math.max(0, Math.floor(routePath.length / 2) - 1)],
+            routePath[Math.min(routePath.length - 1, Math.floor(routePath.length / 2) + 1)]
+          )
+        : 0;
+    return { pos, bearing };
+  }, [hasActiveRoute, wsRideTelemetry, routePath, stage, resolvedPickup, pickupCoords, mapAnchorCenter]);
+
+  // Smoothly animate driver coordinate & shortest-arc bearing transitions via rAF
+  useEffect(() => {
+    if (!targetVehicleState) {
+      smoothRef.current = null;
+      setSmoothVehicle(null);
+      return;
+    }
+    const start = smoothRef.current ?? targetVehicleState;
+    if (!smoothRef.current) {
+      smoothRef.current = targetVehicleState;
+      setSmoothVehicle(targetVehicleState);
+      return;
+    }
+
+    const durationMs = 750;
+    const startedAt = performance.now();
+    let frameId = 0;
+
+    const step = (now: number) => {
+      const t = Math.min(1, (now - startedAt) / durationMs);
+      const eased = t * t * (3 - 2 * t);
+      const nextPos: LatLngPoint = {
+        lat: start.pos.lat + (targetVehicleState.pos.lat - start.pos.lat) * eased,
+        lng: start.pos.lng + (targetVehicleState.pos.lng - start.pos.lng) * eased,
+      };
+      const nextBearing = interpolateBearingDegrees(
+        start.bearing,
+        targetVehicleState.bearing,
+        eased
+      );
+      const nextState = { pos: nextPos, bearing: nextBearing };
+      smoothRef.current = nextState;
+      setSmoothVehicle(nextState);
+      if (t < 1) {
+        frameId = window.requestAnimationFrame(step);
+      }
+    };
+
+    frameId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(frameId);
+  }, [targetVehicleState]);
+
+  const liveVehiclePosition = smoothVehicle?.pos ?? targetVehicleState?.pos ?? null;
+  const liveVehicleBearing = smoothVehicle?.bearing ?? targetVehicleState?.bearing ?? 0;
 
   const activeCaptains = useMemo(
     () => captains.filter((c) => c.status === 'active').slice(0, 4),
@@ -541,16 +845,21 @@ const MapSceneController: React.FC<{
               style={activeMarkerStyle}
               isAr={isAr}
               variant="active"
+              bearingDeg={liveVehicleBearing}
               testId="active-route-vehicle-marker"
             />
           </AdvancedMarker>
         );
       })()}
 
-      {/* Idle Fleet Captains across Cairo */}
+      {/* Idle Fleet Captains around user's active region (live WebSocket coordinates & bearing) */}
       {!hasActiveRoute &&
         activeCaptains.map((cap, idx) => {
-          const pos = CAIRO_CAPTAIN_OFFSETS[idx % CAIRO_CAPTAIN_OFFSETS.length];
+          const fallbackOffsets = buildNearbyCaptainOffsets(mapAnchorCenter);
+          const liveCap = wsFleetCoords[cap.id];
+          const pos =
+            liveCap?.pos ??
+            fallbackOffsets[idx % fallbackOffsets.length];
           const category = getCaptainVehicleCategory(cap, idx);
           const style = markerConfig[category];
           return (
@@ -560,6 +869,7 @@ const MapSceneController: React.FC<{
               category={category}
               markerStyle={style}
               position={pos}
+              bearingDeg={liveCap?.bearing}
               isAr={isAr}
               onSelect={(id, cat, markerEl) => {
                 setCaptainAnchor(markerEl);
@@ -635,6 +945,8 @@ const GoogleRouteMapLive: React.FC<Omit<GoogleRouteMapProps, 'hasApiKey'>> = ({
   destination,
   pickupCoords,
   destCoords,
+  userCenter = null,
+  userZoom,
   hasActiveRoute,
   stage,
   rideId,
@@ -655,7 +967,7 @@ const GoogleRouteMapLive: React.FC<Omit<GoogleRouteMapProps, 'hasApiKey'>> = ({
   const [showTraffic, setShowTraffic] = useState(false);
   const [routeError, setRouteError] = useState<string | null>(null);
   const [preferGoogleLiveForTracking, setPreferGoogleLiveForTracking] =
-    useState(false);
+    useState(true);
 
   const handleRouteError = useCallback((msg: string | null) => {
     setRouteError(msg);
@@ -711,9 +1023,9 @@ const GoogleRouteMapLive: React.FC<Omit<GoogleRouteMapProps, 'hasApiKey'>> = ({
       className="relative w-full h-full min-h-[380px] lg:min-h-[540px] rounded-2xl overflow-hidden border border-[#C7D8D6] bg-[#EAE5D8] shadow-sm"
     >
       <GoogleMap
-        mapId="DEMO_MAP_ID"
-        defaultCenter={CAIRO_CENTER}
-        defaultZoom={12}
+        mapId={GOOGLE_MAPS_MAP_ID}
+        defaultCenter={userCenter ?? DEFAULT_GLOBAL_CENTER}
+        defaultZoom={userZoom ?? (userCenter ? 12 : GLOBAL_DEFAULT_MAP_ZOOM)}
         gestureHandling="greedy"
         mapTypeId={mapTypeId}
         disableDefaultUI={true}
@@ -726,8 +1038,10 @@ const GoogleRouteMapLive: React.FC<Omit<GoogleRouteMapProps, 'hasApiKey'>> = ({
           destination={destination}
           pickupCoords={pickupCoords}
           destCoords={destCoords}
+          mapAnchorCenter={pickupCoords ?? userCenter ?? DEFAULT_GLOBAL_CENTER}
           hasActiveRoute={hasActiveRoute}
           stage={stage}
+          rideId={rideId}
           activeTier={activeTier}
           markerConfig={markerConfig}
           isAr={isAr}

@@ -96,14 +96,22 @@ export interface CaptainRecord {
 
 export interface RideEstimate {
   distanceKm: number;
+  distanceUnit?: 'km' | 'mi';
+  countryCode?: string;
   etaMinutes: number;
   durationMinutes: number;
   fareAmount: number;
+  subtotalAmount?: number;
+  taxAmount?: number;
+  commissionAmount?: number;
   currency: string;
 }
 
 export interface ActiveRide {
   id: string;
+  code?: string;
+  driverId?: string;
+  countryCode?: string;
   pickup: string;
   destination: string;
   tier: RideTier;
@@ -114,7 +122,10 @@ export interface ActiveRide {
   vehiclePlate: string;
   estimate: RideEstimate;
   stage: ActiveRideStage;
+  pinCode?: string;
+  pinVerified?: boolean;
   userRating?: number;
+  createdAtUtc?: string;
 }
 
 export interface RideHistoryItem {
@@ -122,12 +133,19 @@ export interface RideHistoryItem {
   pickup: string;
   destination: string;
   fareAmount: number;
+  taxAmount?: number;
   currency: string;
+  countryCode?: string;
   distanceKm: number;
+  distanceUnit?: 'km' | 'mi';
   tier: RideTier;
   paymentMethod: PaymentMethodId;
   driverName: string;
+  vehicleModel?: string;
+  vehiclePlate?: string;
+  code?: string;
   timestamp: string;
+  createdAtUtc?: string;
   status: 'completed' | 'cancelled';
   rating?: number;
   riderId?: string;
@@ -140,6 +158,9 @@ export interface UserProfile {
   name: string;
   email?: string;
   phone: string;
+  emergencyContactPhone?: string;
+  countryCode?: string;
+  preferredCurrency?: string;
   role: UserRole;
   authProvider?: AuthMethod;
   homeAddress: string;

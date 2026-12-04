@@ -1,7 +1,8 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Car,
   CheckCircle2,
+  FileCheck2,
   MapPin,
   Navigation,
   Power,
@@ -15,6 +16,7 @@ import type {
   UserProfile,
 } from '../../types/tawseela.ts';
 import { calculateRideEstimate } from '../../utils/tawseela.ts';
+import { platformApi, type KycSubmissionDto } from '../../services/platformApi.ts';
 
 interface CaptainRequest {
   id: string;
@@ -88,6 +90,50 @@ export const CaptainHubView: React.FC<CaptainHubViewProps> = ({
   const [todayEarnings, setTodayEarnings] = useState(420);
   const [pendingAction, setPendingAction] = useState<'accept' | 'start' | 'complete' | null>(null);
   const actionLockRef = useRef(false);
+
+  // Captain KYC verification state
+  const [kycRecord, setKycRecord] = useState<KycSubmissionDto | null>(null);
+  const [kycNationalId, setKycNationalId] = useState('29305180104421');
+  const [kycLicense, setKycLicense] = useState('DL-EG-662901');
+  const [kycVehicleReg, setKycVehicleReg] = useState('VR-CAIRO-1001');
+  const [kycSubmitting, setKycSubmitting] = useState(false);
+  const [kycNotice, setKycNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const uid = profile.uid || 'cap-1';
+    void platformApi.getCaptainKyc(uid).then((res) => {
+      if (res.ok) setKycRecord(res.data.kyc);
+    });
+  }, [profile.uid]);
+
+  const handleSubmitKyc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (kycSubmitting) return;
+    setKycSubmitting(true);
+    setKycNotice(null);
+    const res = await platformApi.submitKyc({
+      captainUid: profile.uid || 'cap-self',
+      captainName: profile.name,
+      phone: profile.phone,
+      nationalIdNumber: kycNationalId.trim(),
+      driverLicenseNumber: kycLicense.trim(),
+      vehicleRegistrationNumber: kycVehicleReg.trim(),
+      vehicleModel: profile.vehicleModel || 'هيونداي إلنترا 2024',
+      vehiclePlate: profile.vehiclePlate || 'ت و ص 1001',
+      criminalRecordVerified: true,
+    });
+    if (res.ok) {
+      setKycRecord(res.data.kyc);
+      setKycNotice(
+        isAr
+          ? 'تم إرسال وثائق التحقق (KYC) بنجاح وهي الآن قيد المراجعة الإدارية.'
+          : 'KYC documents submitted and pending admin review.'
+      );
+    } else {
+      setKycNotice(res.error);
+    }
+    setKycSubmitting(false);
+  };
 
   const isOnline = Boolean(profile.captainOnline);
   const activeReq =
@@ -402,6 +448,93 @@ export const CaptainHubView: React.FC<CaptainHubViewProps> = ({
           )}
         </section>
       )}
+
+      {/* Captain KYC Document Verification Card */}
+      <section
+        data-testid="captain-kyc-section"
+        className="rounded-3xl bg-white border border-[#DCE6E4] p-6 space-y-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <FileCheck2 className="w-5 h-5 text-[#0E6B6D]" />
+            <div>
+              <h2 className="text-base font-bold text-[#072E33]">
+                {isAr ? 'توثيق وثائق الكابتن (KYC)' : 'Captain KYC Verification'}
+              </h2>
+              <p className="text-xs text-[#557478]">
+                {isAr
+                  ? 'أرسل بيانات الهوية ورخصة القيادة ورخصة المركبة للمراجعة من لوحة الإدارة'
+                  : 'Submit National ID, Driver License & Vehicle Registration for admin review'}
+              </p>
+            </div>
+          </div>
+          {kycRecord && (
+            <span
+              className={`px-3 py-1 rounded-xl text-xs font-bold ${
+                kycRecord.status === 'approved'
+                  ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                  : kycRecord.status === 'rejected'
+                  ? 'bg-red-50 text-red-800 border border-red-200'
+                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+              }`}
+            >
+              {kycRecord.status === 'approved'
+                ? isAr
+                  ? 'موثّق ومعتمد ✓'
+                  : 'Verified ✓'
+                : kycRecord.status === 'rejected'
+                ? isAr
+                  ? 'مرفوض — يرجى إعادة التقديم'
+                  : 'Rejected — Resubmit'
+                : isAr
+                ? 'قيد المراجعة'
+                : 'Pending Review'}
+            </span>
+          )}
+        </div>
+
+        <form onSubmit={(e) => void handleSubmitKyc(e)} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <input
+            type="text"
+            value={kycNationalId}
+            onChange={(e) => setKycNationalId(e.target.value)}
+            placeholder={isAr ? 'الرقم القومي' : 'National ID'}
+            className="min-h-[42px] px-3 rounded-xl border border-[#D4E0DE] bg-[#F8FAF9] text-xs font-mono-tabular text-[#072E33]"
+          />
+          <input
+            type="text"
+            value={kycLicense}
+            onChange={(e) => setKycLicense(e.target.value)}
+            placeholder={isAr ? 'رقم رخصة القيادة' : 'Driver License #'}
+            className="min-h-[42px] px-3 rounded-xl border border-[#D4E0DE] bg-[#F8FAF9] text-xs font-mono-tabular text-[#072E33]"
+          />
+          <input
+            type="text"
+            value={kycVehicleReg}
+            onChange={(e) => setKycVehicleReg(e.target.value)}
+            placeholder={isAr ? 'رقم رخصة السيارة' : 'Vehicle Reg #'}
+            className="min-h-[42px] px-3 rounded-xl border border-[#D4E0DE] bg-[#F8FAF9] text-xs font-mono-tabular text-[#072E33]"
+          />
+          <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-[#0E6B6D] font-semibold">
+              {kycNotice || kycRecord?.reviewNote || ''}
+            </span>
+            <button
+              type="submit"
+              disabled={kycSubmitting}
+              className="min-h-[40px] px-4 rounded-xl bg-[#072F34] hover:bg-[#0E6B6D] text-white text-xs font-bold disabled:opacity-60"
+            >
+              {kycSubmitting
+                ? isAr
+                  ? 'جارٍ الإرسال...'
+                  : 'Submitting...'
+                : isAr
+                ? 'إرسال الوثائق للمراجعة'
+                : 'Submit KYC'}
+            </button>
+          </div>
+        </form>
+      </section>
     </div>
   );
 };

@@ -183,6 +183,170 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidRideRecord(data, expectedRideId) {
+      return data.keys().hasAll([
+          'id', 'riderUid', 'captainUid', 'pickup', 'destination',
+          'tier', 'paymentMethod', 'status', 'fareAmount', 'distanceKm',
+          'surgeMultiplier', 'pinVerified', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'riderUid', 'captainUid', 'pickup', 'destination',
+          'tier', 'paymentMethod', 'status', 'fareAmount', 'distanceKm',
+          'distanceUnit', 'countryCode', 'currency', 'taxAmount', 'commissionAmount',
+          'surgeMultiplier', 'pinVerified', 'riderRating', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == expectedRideId
+        && isValidId(data.riderUid)
+        && isValidId(data.captainUid)
+        && data.pickup is string && data.pickup.size() >= 2 && data.pickup.size() <= 160
+        && data.destination is string && data.destination.size() >= 2 && data.destination.size() <= 160
+        && data.tier is string && data.tier in ['standard', 'comfort', 'flash']
+        && data.paymentMethod is string && data.paymentMethod in ['card', 'wallet', 'cash']
+        && data.status is string && data.status in ['matching', 'arriving', 'arrived', 'in-progress', 'completed', 'cancelled']
+        && data.fareAmount is number && data.fareAmount >= 1 && data.fareAmount <= 500000
+        && data.distanceKm is number && data.distanceKm >= 0.1 && data.distanceKm <= 2000
+        && (!('distanceUnit' in data) || (data.distanceUnit is string && data.distanceUnit in ['km', 'mi']))
+        && (!('countryCode' in data) || (data.countryCode is string && data.countryCode.matches('^[A-Z]{2,6}$')))
+        && (!('currency' in data) || (data.currency is string && data.currency.matches('^[A-Z]{3}$')))
+        && (!('taxAmount' in data) || (data.taxAmount is number && data.taxAmount >= 0 && data.taxAmount <= 200000))
+        && (!('commissionAmount' in data) || (data.commissionAmount is number && data.commissionAmount >= 0 && data.commissionAmount <= 200000))
+        && data.surgeMultiplier is number && data.surgeMultiplier >= 1 && data.surgeMultiplier <= 5
+        && data.pinVerified is bool
+        && (!('riderRating' in data) || (data.riderRating is number && data.riderRating >= 1 && data.riderRating <= 5))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCaptainKyc(data, expectedCaptainId) {
+      return data.keys().hasAll([
+          'id', 'captainUid', 'captainName', 'nationalIdNumber',
+          'driverLicenseNumber', 'vehicleRegistrationNumber', 'vehicleModel',
+          'vehiclePlate', 'status', 'reviewNote', 'reviewedByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'captainUid', 'captainName', 'nationalIdNumber',
+          'driverLicenseNumber', 'vehicleRegistrationNumber', 'vehicleModel',
+          'vehiclePlate', 'status', 'reviewNote', 'reviewedByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == expectedCaptainId
+        && isValidId(data.captainUid)
+        && data.captainUid == expectedCaptainId
+        && data.captainName is string && data.captainName.size() >= 2 && data.captainName.size() <= 80
+        && data.nationalIdNumber is string && data.nationalIdNumber.size() >= 6 && data.nationalIdNumber.size() <= 32
+        && data.driverLicenseNumber is string && data.driverLicenseNumber.size() >= 4 && data.driverLicenseNumber.size() <= 40
+        && data.vehicleRegistrationNumber is string && data.vehicleRegistrationNumber.size() >= 3 && data.vehicleRegistrationNumber.size() <= 40
+        && data.vehicleModel is string && data.vehicleModel.size() >= 2 && data.vehicleModel.size() <= 80
+        && data.vehiclePlate is string && data.vehiclePlate.size() >= 3 && data.vehiclePlate.size() <= 32
+        && data.status is string && data.status in ['pending', 'approved', 'rejected']
+        && data.reviewNote is string && data.reviewNote.size() <= 240
+        && data.reviewedByUid is string && data.reviewedByUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPricingConfig(data, expectedConfigId) {
+      return data.keys().hasAll([
+          'id', 'baseFare', 'perKmRate', 'standardMultiplier',
+          'comfortMultiplier', 'flashMultiplier', 'surgeMultiplier',
+          'updatedByUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'baseFare', 'perKmRate', 'standardMultiplier',
+          'comfortMultiplier', 'flashMultiplier', 'surgeMultiplier',
+          'updatedByUid', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == expectedConfigId
+        && data.baseFare is number && data.baseFare >= 5 && data.baseFare <= 500
+        && data.perKmRate is number && data.perKmRate >= 1 && data.perKmRate <= 200
+        && data.standardMultiplier is number && data.standardMultiplier >= 0.5 && data.standardMultiplier <= 5
+        && data.comfortMultiplier is number && data.comfortMultiplier >= 0.5 && data.comfortMultiplier <= 5
+        && data.flashMultiplier is number && data.flashMultiplier >= 0.5 && data.flashMultiplier <= 5
+        && data.surgeMultiplier is number && data.surgeMultiplier >= 1 && data.surgeMultiplier <= 5
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSosAlert(data, expectedAlertId) {
+      return data.keys().hasAll([
+          'id', 'rideId', 'reporterUid', 'reporterName', 'driverName',
+          'reason', 'lat', 'lng', 'status', 'resolvedByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'rideId', 'reporterUid', 'reporterName', 'driverName',
+          'reason', 'lat', 'lng', 'status', 'resolvedByUid',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == expectedAlertId
+        && isValidId(data.rideId)
+        && isValidId(data.reporterUid)
+        && data.reporterName is string && data.reporterName.size() >= 2 && data.reporterName.size() <= 80
+        && data.driverName is string && data.driverName.size() >= 2 && data.driverName.size() <= 80
+        && data.reason is string && data.reason.size() <= 240
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.status is string && data.status in ['open', 'resolved']
+        && data.resolvedByUid is string && data.resolvedByUid.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCountryConfig(data, expectedCode) {
+      return data.keys().hasAll([
+          'countryCode', 'zoneName', 'currency', 'distanceUnit', 'baseFare',
+          'perDistanceUnitRate', 'perMinuteRate', 'minimumFare', 'taxRate',
+          'commissionRate', 'surgeMultiplier', 'updatedByUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'countryCode', 'zoneName', 'currency', 'distanceUnit', 'baseFare',
+          'perDistanceUnitRate', 'perMinuteRate', 'minimumFare', 'taxRate',
+          'commissionRate', 'surgeMultiplier', 'updatedByUid', 'updatedAt'
+        ])
+        && data.countryCode is string && data.countryCode.matches('^[A-Z]{2,6}$')
+        && data.countryCode == expectedCode
+        && data.zoneName is string && data.zoneName.size() >= 2 && data.zoneName.size() <= 80
+        && data.currency is string && data.currency.matches('^[A-Z]{3}$')
+        && data.distanceUnit is string && data.distanceUnit in ['km', 'mi']
+        && data.baseFare is number && data.baseFare >= 0.5 && data.baseFare <= 5000
+        && data.perDistanceUnitRate is number && data.perDistanceUnitRate >= 0.05 && data.perDistanceUnitRate <= 1000
+        && data.perMinuteRate is number && data.perMinuteRate >= 0 && data.perMinuteRate <= 500
+        && data.minimumFare is number && data.minimumFare >= 1 && data.minimumFare <= 5000
+        && data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 0.4
+        && data.commissionRate is number && data.commissionRate >= 0 && data.commissionRate <= 0.5
+        && data.surgeMultiplier is number && data.surgeMultiplier >= 1 && data.surgeMultiplier <= 5
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidServiceZone(data, expectedZoneId) {
+      return data.keys().hasAll([
+          'id', 'countryCode', 'name', 'currency', 'distanceUnit',
+          'centerLat', 'centerLng', 'radiusKm', 'active', 'updatedByUid', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'countryCode', 'name', 'currency', 'distanceUnit',
+          'centerLat', 'centerLng', 'radiusKm', 'active', 'updatedByUid', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == expectedZoneId
+        && data.countryCode is string && data.countryCode.matches('^[A-Z]{2,6}$')
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.currency is string && data.currency.matches('^[A-Z]{3}$')
+        && data.distanceUnit is string && data.distanceUnit in ['km', 'mi']
+        && data.centerLat is number && data.centerLat >= -90 && data.centerLat <= 90
+        && data.centerLng is number && data.centerLng >= -180 && data.centerLng <= 180
+        && data.radiusKm is number && data.radiusKm >= 1 && data.radiusKm <= 1000
+        && data.active is bool
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection: /admins/{adminId} ---
     match /admins/{adminId} {
       allow get: if isSignedIn() && isValidId(adminId) && (isOwner(adminId) || isBootstrapAdmin());
@@ -396,6 +560,190 @@ service cloud.firestore {
         && isAdmin();
 
       allow delete: if isVerifiedUser() && isValidId(employeeId) && isAdmin();
+    }
+
+    // --- Collection: /rides/{rideId} (Server-Authoritative Pricing & Status Isolation) ---
+    match /rides/{rideId} {
+      allow get: if isSignedIn()
+        && isValidId(rideId)
+        && (
+          existing().riderUid == request.auth.uid ||
+          existing().captainUid == request.auth.uid ||
+          isAdmin()
+        );
+
+      allow list: if isSignedIn() && (
+        resource.data.riderUid == request.auth.uid ||
+        resource.data.captainUid == request.auth.uid ||
+        isBootstrapAdmin()
+      );
+
+      // Ride creation is server/admin authoritative to prevent client fare/status forgery
+      allow create: if isVerifiedUser()
+        && isValidId(rideId)
+        && isValidRideRecord(incoming(), rideId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      // Riders may ONLY submit riderRating once ride is completed; fare & status are locked against clients
+      allow update: if isVerifiedUser()
+        && isValidId(rideId)
+        && isValidRideRecord(incoming(), existing().id)
+        && incoming().id == existing().id
+        && incoming().riderUid == existing().riderUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().riderUid == request.auth.uid
+            && existing().status == 'completed'
+            && incoming().status == existing().status
+            && incoming().fareAmount == existing().fareAmount
+            && incoming().distanceKm == existing().distanceKm
+            && incoming().surgeMultiplier == existing().surgeMultiplier
+            && incoming().captainUid == existing().captainUid
+            && incoming().pinVerified == existing().pinVerified
+            && incoming().diff(existing()).affectedKeys().hasOnly(['riderRating', 'updatedAt'])
+          ) || isAdmin()
+        );
+
+      allow delete: if isAdmin() && isValidId(rideId);
+    }
+
+    // --- Collection: /kyc_submissions/{captainId} (Captain Docs & Admin-Only Approval) ---
+    match /kyc_submissions/{captainId} {
+      allow get: if isSignedIn() && isValidId(captainId) && (isOwner(captainId) || isAdmin());
+
+      allow list: if isSignedIn() && (
+        resource.data.captainUid == request.auth.uid ||
+        isBootstrapAdmin()
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(captainId)
+        && isOwner(captainId)
+        && isValidCaptainKyc(incoming(), request.auth.uid)
+        && incoming().status == 'pending'
+        && incoming().reviewNote == ''
+        && incoming().reviewedByUid == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'captain';
+
+      allow update: if isVerifiedUser()
+        && isValidId(captainId)
+        && isValidCaptainKyc(incoming(), existing().captainUid)
+        && incoming().id == existing().id
+        && incoming().captainUid == existing().captainUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isOwner(captainId)
+            && existing().status == 'rejected'
+            && incoming().status == 'pending'
+            && incoming().reviewNote == existing().reviewNote
+            && incoming().reviewedByUid == existing().reviewedByUid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'captainName', 'nationalIdNumber', 'driverLicenseNumber',
+              'vehicleRegistrationNumber', 'vehicleModel', 'vehiclePlate',
+              'status', 'updatedAt'
+            ])
+          ) || (
+            isAdmin()
+            && incoming().reviewedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'reviewNote', 'reviewedByUid', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(captainId);
+    }
+
+    // --- Collection: /pricing_config/{configId} (Admin-Managed Tariff & Surge) ---
+    match /pricing_config/{configId} {
+      allow get: if isSignedIn() && isValidId(configId);
+      allow list: if isBootstrapAdmin();
+
+      allow create, update: if isVerifiedUser()
+        && isValidId(configId)
+        && isValidPricingConfig(incoming(), configId)
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+
+    // --- Collection: /sos_alerts/{alertId} (Emergency SOS Isolation & Admin Resolution) ---
+    match /sos_alerts/{alertId} {
+      allow get: if isSignedIn()
+        && isValidId(alertId)
+        && (existing().reporterUid == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn() && (
+        resource.data.reporterUid == request.auth.uid ||
+        isBootstrapAdmin()
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(alertId)
+        && isValidSosAlert(incoming(), alertId)
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().resolvedByUid == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(alertId)
+        && isValidSosAlert(incoming(), existing().id)
+        && incoming().id == existing().id
+        && incoming().rideId == existing().rideId
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().resolvedByUid == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolvedByUid', 'updatedAt'])
+        && isAdmin();
+
+      allow delete: if isAdmin() && isValidId(alertId);
+    }
+
+    // --- Collection: /country_configs/{countryCode} (Dynamic Multi-Country Tariffs & Currencies) ---
+    match /country_configs/{countryCode} {
+      allow get: if isSignedIn() && countryCode.matches('^[A-Z]{2,6}$');
+      allow list: if isBootstrapAdmin();
+
+      allow create, update: if isVerifiedUser()
+        && countryCode.matches('^[A-Z]{2,6}$')
+        && isValidCountryConfig(incoming(), countryCode)
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow delete: if isAdmin() && countryCode.matches('^[A-Z]{2,6}$');
+    }
+
+    // --- Collection: /service_zones/{zoneId} (Global Service Zones) ---
+    match /service_zones/{zoneId} {
+      allow get: if isSignedIn() && isValidId(zoneId);
+      allow list: if isSignedIn() && (
+        resource.data.active == true ||
+        isBootstrapAdmin()
+      );
+
+      allow create, update: if isVerifiedUser()
+        && isValidId(zoneId)
+        && isValidServiceZone(incoming(), zoneId)
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && isAdmin();
+
+      allow delete: if isAdmin() && isValidId(zoneId);
     }
   }
 }

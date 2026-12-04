@@ -468,6 +468,156 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "RideRecord": {
+      "title": "RideRecord",
+      "description": "Server-authoritative ride lifecycle record. Clients cannot modify fareAmount, distanceKm, surgeMultiplier, status, or pinVerified.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "riderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "captainUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "pickup": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "destination": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "tier": { "type": "string", "enum": ["standard", "comfort", "flash"] },
+        "paymentMethod": { "type": "string", "enum": ["card", "wallet", "cash"] },
+        "status": { "type": "string", "enum": ["matching", "arriving", "arrived", "in-progress", "completed", "cancelled"] },
+        "fareAmount": { "type": "number" },
+        "distanceKm": { "type": "number" },
+        "distanceUnit": { "type": "string", "enum": ["km", "mi"] },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 6, "pattern": "^[A-Z]{2,6}$" },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 3, "pattern": "^[A-Z]{3}$" },
+        "taxAmount": { "type": "number" },
+        "commissionAmount": { "type": "number" },
+        "surgeMultiplier": { "type": "number" },
+        "pinVerified": { "type": "boolean" },
+        "riderRating": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "riderUid", "captainUid", "pickup", "destination",
+        "tier", "paymentMethod", "status", "fareAmount", "distanceKm",
+        "surgeMultiplier", "pinVerified", "createdAt", "updatedAt"
+      ]
+    },
+    "CaptainKycSubmission": {
+      "title": "CaptainKycSubmission",
+      "description": "Driver KYC verification documents submitted by captains and reviewed exclusively by verified System Administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "captainUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "captainName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "nationalIdNumber": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "driverLicenseNumber": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "vehicleRegistrationNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "vehicleModel": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "vehiclePlate": { "type": "string", "minLength": 3, "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "reviewNote": { "type": "string", "maxLength": 240 },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "captainUid", "captainName", "nationalIdNumber",
+        "driverLicenseNumber", "vehicleRegistrationNumber", "vehicleModel",
+        "vehiclePlate", "status", "reviewNote", "reviewedByUid",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "PricingConfigRecord": {
+      "title": "PricingConfigRecord",
+      "description": "Platform fare tariff and surge multiplier managed exclusively by verified administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "baseFare": { "type": "number" },
+        "perKmRate": { "type": "number" },
+        "standardMultiplier": { "type": "number" },
+        "comfortMultiplier": { "type": "number" },
+        "flashMultiplier": { "type": "number" },
+        "surgeMultiplier": { "type": "number" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "baseFare", "perKmRate", "standardMultiplier",
+        "comfortMultiplier", "flashMultiplier", "surgeMultiplier",
+        "updatedByUid", "updatedAt"
+      ]
+    },
+    "SosAlertRecord": {
+      "title": "SosAlertRecord",
+      "description": "Emergency SOS alerts triggered during active trips and resolved exclusively by verified administrators.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rideId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "driverName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "reason": { "type": "string", "maxLength": 240 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "resolvedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "rideId", "reporterUid", "reporterName", "driverName",
+        "reason", "lat", "lng", "status", "resolvedByUid",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "CountryConfigRecord": {
+      "title": "CountryConfigRecord",
+      "description": "Dynamic per-country (or GLOBAL fallback) currency, distance unit, tariff, tax, and commission configuration.",
+      "type": "object",
+      "properties": {
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 6, "pattern": "^[A-Z]{2,6}$" },
+        "zoneName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 3, "pattern": "^[A-Z]{3}$" },
+        "distanceUnit": { "type": "string", "enum": ["km", "mi"] },
+        "baseFare": { "type": "number" },
+        "perDistanceUnitRate": { "type": "number" },
+        "perMinuteRate": { "type": "number" },
+        "minimumFare": { "type": "number" },
+        "taxRate": { "type": "number" },
+        "commissionRate": { "type": "number" },
+        "surgeMultiplier": { "type": "number" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "countryCode", "zoneName", "currency", "distanceUnit", "baseFare",
+        "perDistanceUnitRate", "perMinuteRate", "minimumFare", "taxRate",
+        "commissionRate", "surgeMultiplier", "updatedByUid", "updatedAt"
+      ]
+    },
+    "ServiceZoneRecord": {
+      "title": "ServiceZoneRecord",
+      "description": "Regional or metropolitan service zone linking geographic coordinates to a CountryConfigRecord.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 6, "pattern": "^[A-Z]{2,6}$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "currency": { "type": "string", "minLength": 3, "maxLength": 3, "pattern": "^[A-Z]{3}$" },
+        "distanceUnit": { "type": "string", "enum": ["km", "mi"] },
+        "centerLat": { "type": "number" },
+        "centerLng": { "type": "number" },
+        "radiusKm": { "type": "number" },
+        "active": { "type": "boolean" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "countryCode", "name", "currency", "distanceUnit",
+        "centerLat", "centerLng", "radiusKm", "active", "updatedByUid", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -494,6 +644,30 @@
     "/department_employees/{employeeId}": {
       "schema": { "$ref": "#/entities/DepartmentEmployee" },
       "description": "Department staff roster managed exclusively with full CRUD authority by verified System Administrators."
+    },
+    "/rides/{rideId}": {
+      "schema": { "$ref": "#/entities/RideRecord" },
+      "description": "Trip records with strict rider/captain/admin isolation and server-authoritative pricing & status transitions."
+    },
+    "/kyc_submissions/{captainId}": {
+      "schema": { "$ref": "#/entities/CaptainKycSubmission" },
+      "description": "Driver KYC documents isolated to owner captain or verified admin; approvals restricted to verified admin."
+    },
+    "/pricing_config/{configId}": {
+      "schema": { "$ref": "#/entities/PricingConfigRecord" },
+      "description": "Global fare configuration readable by authenticated clients and writable exclusively by verified administrators."
+    },
+    "/sos_alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/SosAlertRecord" },
+      "description": "Emergency SOS alerts creatable by verified trip participants and resolvable exclusively by verified administrators."
+    },
+    "/country_configs/{countryCode}": {
+      "schema": { "$ref": "#/entities/CountryConfigRecord" },
+      "description": "Dynamic per-country (and GLOBAL fallback) currency, distance unit, fare, tax, and commission rules."
+    },
+    "/service_zones/{zoneId}": {
+      "schema": { "$ref": "#/entities/ServiceZoneRecord" },
+      "description": "Global metropolitan service zones readable by authenticated users and managed exclusively by verified administrators."
     }
   }
 }

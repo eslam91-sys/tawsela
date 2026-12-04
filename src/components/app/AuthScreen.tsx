@@ -45,6 +45,8 @@ import {
   validateOtpCode,
   validatePhoneAuthInput,
 } from '../../utils/tawseela.ts';
+import { getMessages } from '../../i18n/index.ts';
+import { CountryPhoneInput } from './CountryPhoneInput.tsx';
 import {
   TawseelaCarSvg,
   TawseelaLogo,
@@ -653,7 +655,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
           </h1>
           <p className="text-sm sm:text-base text-[#B6D4D5] max-w-md leading-relaxed">
             {isAr
-              ? 'سجّل دخولك بسرعة عبر جوجل (Gmail)، البريد الإلكتروني، أو رقم الموبايل واستمتع بحجز فوري وتتبع حي على خريطة القاهرة.'
+              ? 'سجّل دخولك بسرعة عبر جوجل (Gmail)، البريد الإلكتروني، أو رقم هاتفك الدولي (E.164) واستمتع بحجز فوري وتتبع حي في أي مدينة حول العالم.'
               : 'Sign in swiftly with Google (Gmail), email, or your mobile number for instant booking and live route tracking.'}
           </p>
 
@@ -952,19 +954,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                           ? 'رقم الموبايل (اختياري للتواصل أثناء الرحلة)'
                           : 'Mobile Number (optional for trip contact)'}
                       </label>
-                      <div dir="ltr" className="relative">
-                        <Phone className="w-4 h-4 text-[#6B868A] absolute top-1/2 -translate-y-1/2 left-3.5 pointer-events-none" />
-                        <input
-                          id="auth-optional-phone"
-                          type="tel"
-                          dir="ltr"
-                          maxLength={32}
-                          value={phone}
-                          onChange={(e) => setPhone(e.target.value)}
-                          placeholder="+20 100 123 4567"
-                          className="w-full min-h-[46px] pl-10 pr-3.5 rounded-xl bg-[#F6F9F8] border border-[#D4E1DF] text-sm text-[#072E33] placeholder:text-[#7D9A9E] focus:outline-none focus:border-[#0E6B6D] focus:bg-white transition-colors font-mono-tabular text-left"
-                        />
-                      </div>
+                      <CountryPhoneInput
+                        id="auth-optional-phone"
+                        testId="auth-optional-phone-picker"
+                        lang={lang}
+                        value={phone}
+                        defaultCountryCode="US"
+                        onChange={(e164) => setPhone(e164)}
+                      />
                     </div>
                   )}
 
@@ -1070,26 +1067,18 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({
                       htmlFor="auth-mobile-number"
                       className="block text-xs font-semibold text-[#3C5B5F] mb-1.5"
                     >
-                      {isAr ? 'رقم الموبايل' : 'Mobile Number'}
+                      {getMessages(lang).auth.mobileLabel}
                     </label>
-                    <div dir="ltr" className="relative">
-                      <Phone className="w-4 h-4 text-[#6B868A] absolute top-1/2 -translate-y-1/2 left-3.5 pointer-events-none" />
-                      <input
-                        id="auth-mobile-number"
-                        type="tel"
-                        dir="ltr"
-                        maxLength={32}
-                        autoComplete="tel"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        placeholder="01001234567 / +201001234567"
-                        className="w-full min-h-[46px] pl-10 pr-3.5 rounded-xl bg-[#F6F9F8] border border-[#D4E1DF] text-sm text-[#072E33] placeholder:text-[#7D9A9E] focus:outline-none focus:border-[#0E6B6D] focus:bg-white transition-colors font-mono-tabular text-left"
-                      />
-                    </div>
+                    <CountryPhoneInput
+                      id="auth-mobile-number"
+                      testId="auth-otp-phone-picker"
+                      lang={lang}
+                      value={phone}
+                      defaultCountryCode="US"
+                      onChange={(e164) => setPhone(e164)}
+                    />
                     <p className="text-[11px] text-[#648185] mt-1">
-                      {isAr
-                        ? 'يمكنك كتابة الرقم المصري مباشرة (010...) أو الصيغة الدولية (+20...)'
-                        : 'Enter Egyptian format (010...) or international format (+20...)'}
+                      {getMessages(lang).auth.mobileHint}
                     </p>
                   </div>
 

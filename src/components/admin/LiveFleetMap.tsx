@@ -9,7 +9,8 @@ import {
   Star,
 } from 'lucide-react';
 import { FleetVehicleStatus, type FleetVehiclePin } from '../../types.ts';
-import { fleetApi, getNestApiConfig } from '../../services/api.ts';
+import { fleetApi, resolveSocketEndpointUrl } from '../../services/api.ts';
+import { platformApi } from '../../services/platformApi.ts';
 
 export interface LiveFleetMapProps {
   /** Optional externally synced active driver count */
@@ -59,31 +60,37 @@ export const LiveFleetMap: React.FC<LiveFleetMapProps> = ({
 }) => {
   const [vehicles, setVehicles] = useState<FleetVehiclePin[]>([]);
   const [loading, setLoading] = useState(true);
-  const [dataSource, setDataSource] = useState<'api' | 'fallback'>('fallback');
+  const [dataSource, setDataSource] = useState<'api' | 'ws' | 'fallback'>('fallback');
+  const [wsConnected, setWsConnected] = useState(false);
   const [statusFilter, setStatusFilter] = useState<FleetFilter>('ALL');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const refreshLockRef = useRef(false);
 
-  const wsUrl = useMemo(() => getNestApiConfig().wsUrl, []);
+  const wsUrl = useMemo(() => resolveSocketEndpointUrl('/ws/fleet'), []);
+
+  const applyVehiclesUpdate = (list: FleetVehiclePin[], source: 'api' | 'ws' | 'fallback') => {
+    setVehicles(list);
+    setDataSource(source);
+    setSelectedId((prev) =>
+      prev && list.some((v) => v.id === prev) ? prev : list[0]?.id ?? null
+    );
+    const online = list.filter((v) => v.status !== FleetVehicleStatus.OFFLINE).length;
+    onFleetSummaryChange?.(online);
+  };
 
   const loadFleet = async () => {
     if (refreshLockRef.current) return;
     refreshLockRef.current = true;
     setIsRefreshing(true);
     try {
-      const response = await fleetApi.getLiveVehicles();
-      setVehicles(response.data);
-      setDataSource(response.source);
-      setSelectedId((prev) =>
-        prev && response.data.some((v) => v.id === prev)
-          ? prev
-          : response.data[0]?.id ?? null
-      );
-      const online = response.data.filter(
-        (v) => v.status !== FleetVehicleStatus.OFFLINE
-      ).length;
-      onFleetSummaryChange?.(online);
+      const liveRes = await platformApi.getLiveFleet();
+      if (liveRes.ok && Array.isArray(liveRes.data) && liveRes.data.length > 0) {
+        applyVehiclesUpdate(liveRes.data, 'api');
+      } else {
+        const response = await fleetApi.getLiveVehicles();
+        applyVehiclesUpdate(response.data, response.source);
+      }
     } finally {
       setLoading(false);
       setIsRefreshing(false);
@@ -94,6 +101,70 @@ export const LiveFleetMap: React.FC<LiveFleetMapProps> = ({
   useEffect(() => {
     void loadFleet();
   }, []);
+
+  // Live WebSocket stream for Cairo fleet coordinates & bearings (/ws/fleet)
+  useEffect(() => {
+    if (typeof WebSocket === 'undefined') return;
+    let closed = false;
+    let reconnectTimer: number | null = null;
+    let ws: WebSocket | null = null;
+
+    const connect = () => {
+      if (closed) return;
+      try {
+        ws = new WebSocket(wsUrl);
+      } catch {
+        return;
+      }
+
+      ws.onopen = () => {
+        if (!closed) setWsConnected(true);
+      };
+
+      ws.onmessage = (event) => {
+        if (closed) return;
+        try {
+          const msg = JSON.parse(String(event.data)) as Record<string, unknown>;
+          if (
+            (msg.type === 'fleet:snapshot' || msg.type === 'fleet:tick') &&
+            Array.isArray(msg.vehicles)
+          ) {
+            applyVehiclesUpdate(msg.vehicles as FleetVehiclePin[], 'ws');
+            setLoading(false);
+          } else if (msg.type === 'fleet:update' && msg.vehicle) {
+            const updated = msg.vehicle as FleetVehiclePin;
+            setVehicles((prev) => {
+              const exists = prev.some((v) => v.id === updated.id);
+              const next = exists
+                ? prev.map((v) => (v.id === updated.id ? updated : v))
+                : [updated, ...prev];
+              const online = next.filter((v) => v.status !== FleetVehicleStatus.OFFLINE).length;
+              onFleetSummaryChange?.(online);
+              return next;
+            });
+            setDataSource('ws');
+          }
+        } catch {
+          // Ignore malformed WS message
+        }
+      };
+
+      ws.onclose = () => {
+        if (closed) return;
+        setWsConnected(false);
+        reconnectTimer = window.setTimeout(connect, 3000);
+      };
+    };
+
+    connect();
+    return () => {
+      closed = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+        ws.close();
+      }
+    };
+  }, [wsUrl]);
 
   const filteredVehicles = useMemo(() => {
     if (statusFilter === 'ALL') return vehicles;
@@ -172,11 +243,17 @@ export const LiveFleetMap: React.FC<LiveFleetMapProps> = ({
 
         <div className="flex items-center gap-3 text-xs text-zinc-400">
           <span className="inline-flex items-center gap-1.5 font-mono-tabular" dir="ltr">
-            <Radio className="w-3.5 h-3.5 text-emerald-400" />
+            <Radio className={`w-3.5 h-3.5 ${wsConnected ? 'text-emerald-400 animate-pulse' : 'text-zinc-500'}`} />
             {wsUrl}
           </span>
           <span aria-hidden="true">·</span>
-          <span>{dataSource === 'api' ? 'متصل بـ NestJS' : 'محاكاة محلية'}</span>
+          <span>
+            {wsConnected || dataSource === 'ws'
+              ? 'بث حي عبر WebSocket'
+              : dataSource === 'api'
+              ? 'متصل بخادم توصيلة'
+              : 'محاكاة محلية'}
+          </span>
           <button
             type="button"
             data-testid="fleet-refresh-btn"
@@ -273,21 +350,21 @@ export const LiveFleetMap: React.FC<LiveFleetMapProps> = ({
                   strokeDasharray="4 4"
                 />
 
-                {/* District Labels */}
-                <text x="560" y="105" fill="#52525b" fontSize="11">
-                  السالمية
+                {/* Cairo District Labels */}
+                <text x="240" y="210" fill="#52525b" fontSize="11">
+                  وسط البلد · التحرير
                 </text>
-                <text x="270" y="95" fill="#52525b" fontSize="11">
-                  مدينة الكويت
+                <text x="190" y="160" fill="#52525b" fontSize="11">
+                  الزمالك
                 </text>
-                <text x="415" y="295" fill="#52525b" fontSize="11">
-                  حولي
+                <text x="275" y="395" fill="#52525b" fontSize="11">
+                  المعادي
                 </text>
-                <text x="155" y="340" fill="#fb923c" fontSize="11">
-                  ذروة المطار T4
+                <text x="505" y="175" fill="#52525b" fontSize="11">
+                  مدينة نصر · مصر الجديدة
                 </text>
-                <text x="615" y="335" fill="#52525b" fontSize="11">
-                  الفروانية
+                <text x="615" y="295" fill="#fb923c" fontSize="11">
+                  التجمع الخامس (ذروة)
                 </text>
 
                 {/* Clickable Vehicle Markers */}
